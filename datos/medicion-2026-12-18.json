@@ -1,0 +1,200 @@
+﻿{
+    "info":  {
+                 "cpu":  "AMD Ryzen 5 2400G with Radeon Vega Graphics",
+                 "cores":  8,
+                 "gpu":  "Radeon RX 580 Series",
+                 "ram_gb":  15.9,
+                 "os":  "Microsoft Windows 11 Home",
+                 "vivo_size_mb":  8.27,
+                 "obs_size_mb":  588.2,
+                 "obs_files":  2293
+             },
+    "runs":  [
+                 {
+                     "name":  "vivo_1_ronda1",
+                     "seconds":  58.1,
+                     "cpu_core_pct":  10.12,
+                     "cpu_total_pct":  1.26,
+                     "ws_mb":  128.3,
+                     "ws_max_mb":  129.1,
+                     "private_mb":  195.8,
+                     "threads":  21,
+                     "handles":  784,
+                     "gpu_mem_mb":  112.9,
+                     "gpu":  {
+                                 "true audio 0":  0,
+                                 "security 0":  0,
+                                 "videoencode":  31.02,
+                                 "videodecode":  0,
+                                 "high priority 3d":  0,
+                                 "timer 0":  0,
+                                 "compute 1":  0,
+                                 "high priority compute":  0,
+                                 "compute 0":  0,
+                                 "true audio 1":  0,
+                                 "3d":  3.39,
+                                 "compute 3":  0,
+                                 "copy":  0
+                             },
+                     "streams":  {
+                                     "packets":  2736,
+                                     "seconds":  91.17,
+                                     "fps":  30,
+                                     "kbps":  6172
+                                 },
+                     "startup_ms":  1064
+                 },
+                 {
+                     "name":  "obs_1_ronda1",
+                     "seconds":  56.5,
+                     "cpu_core_pct":  16.45,
+                     "cpu_total_pct":  2.06,
+                     "ws_mb":  229.7,
+                     "ws_max_mb":  230,
+                     "private_mb":  269.7,
+                     "threads":  35,
+                     "handles":  2090,
+                     "gpu_mem_mb":  191.8,
+                     "gpu":  {
+                                 "true audio 0":  0,
+                                 "security 0":  0,
+                                 "videoencode":  55.11,
+                                 "videodecode":  0,
+                                 "high priority 3d":  3.85,
+                                 "timer 0":  0,
+                                 "compute 1":  0,
+                                 "high priority compute":  0,
+                                 "compute 0":  0,
+                                 "true audio 1":  0,
+                                 "3d":  0,
+                                 "compute 3":  0,
+                                 "copy":  0
+                             },
+                     "streams":  {
+                                     "packets":  2141,
+                                     "seconds":  71.33,
+                                     "fps":  30,
+                                     "kbps":  6164
+                                 },
+                     "startup_ms":  3255,
+                     "obs_log_lines":  "15:47:56.156: Output \u0027adv_stream\u0027: Number of lagged frames due to rendering lag/stalls: 1 (0.0%)\n15:47:56.157: Video stopped, number of skipped frames due to encoding lag: 1/2144 (0.0%)"
+                 },
+                 {
+                     "name":  "vivo_1_ronda2",
+                     "seconds":  56.6,
+                     "cpu_core_pct":  9.66,
+                     "cpu_total_pct":  1.21,
+                     "ws_mb":  115.8,
+                     "ws_max_mb":  116.5,
+                     "private_mb":  192,
+                     "threads":  21,
+                     "handles":  781,
+                     "gpu_mem_mb":  112.9,
+                     "gpu":  {
+                                 "true audio 0":  0,
+                                 "security 0":  0,
+                                 "videoencode":  31.05,
+                                 "videodecode":  0,
+                                 "high priority 3d":  0,
+                                 "timer 0":  0,
+                                 "compute 1":  0,
+                                 "high priority compute":  0,
+                                 "compute 0":  0,
+                                 "true audio 1":  0,
+                                 "3d":  2.62,
+                                 "compute 3":  0,
+                                 "copy":  0.02
+                             },
+                     "streams":  {
+                                     "packets":  2748,
+                                     "seconds":  91.57,
+                                     "fps":  30,
+                                     "kbps":  6172
+                                 },
+                     "startup_ms":  615
+                 },
+                 {
+                     "name":  "obs_1_ronda2",
+                     "seconds":  56.6,
+                     "cpu_core_pct":  19.06,
+                     "cpu_total_pct":  2.38,
+                     "ws_mb":  172.4,
+                     "ws_max_mb":  208.3,
+                     "private_mb":  261.3,
+                     "threads":  35,
+                     "handles":  2069,
+                     "gpu_mem_mb":  192.2,
+                     "gpu":  {
+                                 "true audio 0":  0,
+                                 "security 0":  0,
+                                 "videoencode":  55.09,
+                                 "videodecode":  0,
+                                 "high priority 3d":  3.7,
+                                 "timer 0":  0,
+                                 "compute 1":  0,
+                                 "high priority compute":  0,
+                                 "compute 0":  0,
+                                 "true audio 1":  0,
+                                 "3d":  0,
+                                 "compute 3":  0,
+                                 "copy":  0
+                             },
+                     "streams":  {
+                                     "packets":  2165,
+                                     "seconds":  72.13,
+                                     "fps":  30,
+                                     "kbps":  6193
+                                 },
+                     "startup_ms":  707,
+                     "obs_log_lines":  ""
+                 },
+                 {
+                     "name":  "vivo_3",
+                     "seconds":  56.6,
+                     "cpu_core_pct":  11.6,
+                     "cpu_total_pct":  1.45,
+                     "ws_mb":  120.1,
+                     "ws_max_mb":  122,
+                     "private_mb":  197.8,
+                     "threads":  23,
+                     "handles":  789,
+                     "gpu_mem_mb":  112.9,
+                     "gpu":  {
+                                 "true audio 0":  0,
+                                 "security 0":  0,
+                                 "videoencode":  31.1,
+                                 "videodecode":  0,
+                                 "high priority 3d":  0,
+                                 "timer 0":  0,
+                                 "compute 1":  0,
+                                 "high priority compute":  0,
+                                 "compute 0":  0,
+                                 "true audio 1":  0,
+                                 "3d":  2.01,
+                                 "compute 3":  0,
+                                 "copy":  0.01
+                             },
+                     "streams":  [
+                                     {
+                                         "packets":  2689,
+                                         "seconds":  89.6,
+                                         "fps":  30,
+                                         "kbps":  6172
+                                     },
+                                     {
+                                         "packets":  2689,
+                                         "seconds":  89.6,
+                                         "fps":  30,
+                                         "kbps":  6172
+                                     },
+                                     {
+                                         "packets":  2689,
+                                         "seconds":  89.6,
+                                         "fps":  30,
+                                         "kbps":  6172
+                                     }
+                                 ],
+                     "startup_ms":  698
+                 }
+             ]
+}
