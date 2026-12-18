@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WALD</title>
+<meta name="description" content="Programa gratis de Windows para transmitir y grabar tus partidas en varias plataformas a la vez, sin que se trabe el juego.">
+<meta property="og:title" content="WALD: streaming para cualquier PC">
+<meta property="og:description" content="Programa gratis de Windows para transmitir y grabar tus partidas en varias plataformas a la vez.">
+<meta property="og:image" content="https://simoncosas222-sys.github.io/WALD/img/interfaz.jpg">
+<link rel="icon" href="img/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--top:#262d5e;--bg:#10142a;--deep:#0a0d1c;--blue:#ff7aa8;--blueh:#ff94ba;--ink:#f2f3fa;--soft:#b6bbd6;--line:#ff7aa8;--eye:#9be36a}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Barlow,system-ui,sans-serif;overflow-x:clip}
+img{max-width:100%;height:auto;display:block}
+a{color:var(--blue)}
+h1,h2,h3{margin:0;line-height:1.05;font-weight:800;font-family:"Barlow Condensed",Impact,sans-serif}
+p{margin:0}
+.wrap{max-width:1100px;margin-inline:auto;padding-inline:max(4vw,16px)}
+header{background:radial-gradient(1000px 520px at 50% 0,var(--top),transparent),var(--bg);text-align:center;padding:22px 0 clamp(40px,6vw,72px)}
+.brand{display:inline-flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink)}
+.brand img{width:52px;height:52px}
+.brand b{display:block;font:800 30px/1 "Barlow Condensed",sans-serif;letter-spacing:.03em}
+.brand span{display:block;font-size:17px;font-weight:700;text-align:left}
+nav{display:flex;justify-content:center;gap:6px 28px;flex-wrap:wrap;margin-top:14px}
+nav a{color:var(--soft);text-decoration:none;font-size:18px;padding:8px 4px;border-bottom:2px solid transparent}
+nav a:hover,nav a.on{border-color:var(--line);color:var(--ink)}
+.chips{display:flex;justify-content:center;gap:8px;margin-top:12px;flex-wrap:wrap}
+.chip{background:#232a52;border-radius:999px;padding:3px 10px;font-size:14px;font-weight:600}
+.chip.g{background:transparent;color:var(--eye);box-shadow:inset 0 0 0 1px #3b5a2a}
+h1{font-size:clamp(72px,15vw,150px);margin-top:clamp(28px,5vw,48px);letter-spacing:.02em;line-height:.95}
+.sub{font:700 clamp(24px,3.4vw,36px)/1.1 "Barlow Condensed",sans-serif;margin-top:8px}
+.rel{margin-top:14px;font-weight:700;font-size:15px;display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
+.rel svg{width:16px;height:16px}
+.dls{display:flex;justify-content:center;gap:16px;margin-top:24px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;min-width:min(240px,100%);padding:0 28px;background:var(--blue);color:#2a0715;text-decoration:none;font-size:20px;font-weight:700;border-radius:12px}
+.btn:hover{background:var(--blueh)}
+.btn svg{width:22px;height:22px}
+a:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
+.lead{margin-top:26px;font-size:clamp(17px,1.8vw,19px);display:grid;gap:12px}
+.shot{margin-top:40px;border-radius:14px;box-shadow:0 30px 80px -20px #000,0 0 0 1px #2c3462}
+section{padding:clamp(44px,6vw,80px) 0;text-align:center}
+section.alt{background:var(--deep)}
+h2{font-size:clamp(32px,4.2vw,46px)}
+h2{font-size:clamp(28px,3.6vw,38px);font-weight:700;display:inline-block}
+.rule{height:2px;background:var(--line);max-width:640px;margin:18px auto 40px}
+.feat{max-width:1000px;margin:0 auto 64px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px 48px;align-items:center;text-align:left}
+.feat:nth-child(even) img{order:2}
+.feat.solo{grid-template-columns:minmax(0,1fr);text-align:center;max-width:700px}
+@media(max-width:760px){.feat{grid-template-columns:minmax(0,1fr)}.feat:nth-child(even) img{order:0}}
+.feat img{border-radius:12px;box-shadow:0 16px 40px -12px #000,0 0 0 1px #2c3462;justify-self:center}
+.feat h3{font-size:clamp(26px,3vw,32px);margin-bottom:8px}
+.feat p{font-size:18px;color:var(--soft)}
+.feat:last-child{margin-bottom:0}
+.req{max-width:720px;margin:0 auto;text-align:left;display:grid;gap:10px;padding-left:22px}
+.req li{color:var(--soft)}
+.req b{color:var(--ink)}
+footer{border-top:0}
+footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center;padding:28px 0;border-top:1px solid #222b62}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header id="inicio">
+  <div class="wrap">
+    <a class="brand" href="#inicio"><img src="img/logo.png" alt=""><div><b>WALD</b><span>Streaming para cualquier PC</span></div></a>
+    <nav><a class="on" href="#inicio">Inicio</a><a href="#descargar">Descargar</a><a href="#funciones">Funciones</a><a href="#ayuda">Ayuda</a></nav>
+    <div class="chips"><span class="chip">Gratis</span><span class="chip">Sin publicidad</span><span class="chip g">Apoyar el proyecto</span></div>
+    <h1>WALD</h1>
+    <p class="sub">Streameá tus partidas sin que se trabe el juego</p>
+    <div class="rel">Última versión
+      <svg viewBox="0 0 16 16" aria-label="Windows"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>
+      1.0 · 18 de diciembre</div>
+    <div class="dls" id="descargar">
+      <a class="btn" href="https://github.com/simoncosas222-sys/WALD/releases/latest/download/WALD-Instalar.exe"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>Windows</a>
+    </div>
+    <div class="lead">
+      <p>Programa gratis para transmitir y grabar desde Windows.</p>
+      <p>Descargalo y salí en vivo a Kick y a tus otras plataformas a la vez, en minutos.</p>
+    </div>
+    <img class="shot" src="img/interfaz.jpg" width="1522" height="921" alt="La ventana de WALD: arriba la vista previa con una partida de Valorant y un contador de kills; abajo escenas, fuentes, mezclador de audio y el botón Salir en vivo.">
+  </div>
+</header>
+
+<section id="funciones" class="alt"><div class="wrap">
+  <h2>Funciones</h2>
+  <div class="rule"></div>
+  <div id="feats">
+  <div class="feat"><img src="img/interfaz.jpg" width="1522" height="921" alt=""><div><h3>Varias plataformas a la vez</h3><p>Transmisión a varias plataformas a la vez: Kick, Twitch, YouTube o cualquier servidor RTMP, desde una sola PC y con una sola codificación.</p></div></div>
+  <div class="feat"><img src="img/partida.jpg" width="1920" height="1080" alt=""><div><h3>Tu partida y tus clips</h3><p>Captura del juego en alta calidad. Con un botón guardás los últimos 30 segundos como clip, en horizontal y en vertical, listo para TikTok o Shorts.</p></div></div>
+  <div class="feat"><img src="img/mezclador.jpg" width="490" height="290" alt=""><div><h3>Audio por programa</h3><p>Mezclador de audio con el sonido de cada programa por separado, supresor de ruido y compuerta para el micrófono. Si querés, graba cada audio en su propia pista para editar.</p></div></div>
+  <div class="feat"><img src="img/escenas.jpg" width="735" height="290" alt=""><div><h3>Escenas fáciles de armar</h3><p>Escenas y fuentes fáciles de armar: juego, cámara, fotos, GIF, videos, textos, carteles, contadores y cuenta regresiva. Abrís Valorant y puede cambiar de escena solo.</p></div></div>
+  <div class="feat"><img src="img/controles.jpg" width="288" height="290" alt=""><div><h3>Todo a un botón</h3><p>Controles simples: salir en vivo, grabar y guardar clip. Te avisa si el stream se traba y te sugiere la calidad que da tu PC.</p></div></div>
+  <div class="feat solo"><p>Además: alertas de Kick con tu GIF y tu música, temas, plugins, importar escenas de OBS o Streamlabs, y la app en español, inglés, ruso y chino.</p></div>
+  </div>
+</div></section>
+
+<section id="ayuda"><div class="wrap">
+  <h2>Antes de instalar</h2>
+  <div class="rule"></div>
+  <ul class="req">
+    <li><b>Windows 10 u 11 de 64 bits.</b> El instalador es un solo archivo, WALD-Instalar.exe, y no pide ser administrador.</li>
+    <li><b>Si aparece «Windows protegió tu PC»:</b> es porque la app es nueva. Tocá «Más información» y después «Ejecutar de todas formas».</li>
+    <li><b>Para empezar:</b> pegá la clave de transmisión de Kick (o de otra plataforma) en Destinos, agregá tu juego y apretá «Salir en vivo».</li>
+    <li><b>Para desinstalar:</b> desde Configuración de Windows, en Aplicaciones. Tus grabaciones y clips quedan guardados.</li>
+    <li><b>Anticheat:</b> WALD no toca los archivos de los juegos ni se mete en su memoria.</li>
+  </ul>
+</div></section>
+
+<footer><div class="wrap">WALD es gratis y lo sostienen quienes lo apoyan desde la app. Valorant es una marca de Riot Games; WALD no está asociado con Riot.</div></footer>
+
+</body>
+</html>
