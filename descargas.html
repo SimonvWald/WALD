@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Descargas de WALD</title>
+<link rel="icon" href="img/logo.png">
+<style>
+:root{color-scheme:dark;--bg:#10142a;--ink:#f2f3fa;--soft:#b6bbd6;--rosa:#ff7aa8;--verde:#9be36a}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:18px/1.5 Barlow,"Segoe UI",system-ui,sans-serif;padding:40px 20px}
+main{max-width:520px;margin:0 auto}
+header{display:flex;align-items:center;gap:14px}
+header img{width:56px;height:56px}
+h1{font-size:24px;margin:0}
+#total{font-size:96px;font-weight:800;line-height:1.05;color:var(--rosa);margin:36px 0 0;font-variant-numeric:tabular-nums}
+#sub{margin:0;font-size:20px}
+#nuevas{margin:8px 0 0;color:var(--verde);min-height:1.5em}
+table{width:100%;border-collapse:collapse;margin:28px 0}
+th,td{text-align:left;padding:12px 0;border-bottom:1px solid #2b3157}
+th{color:var(--soft);font-weight:500;font-size:16px}
+th:last-child,td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+button{min-height:48px;padding:0 24px;border:0;border-radius:12px;background:var(--rosa);color:#2a0715;font:inherit;font-weight:700;cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.nota{color:var(--soft);font-size:16px}
+</style>
+</head>
+<body>
+<main>
+<header><img src="img/logo.png" alt=""><h1>Descargas de WALD</h1></header>
+<p id="total" aria-live="polite">…</p>
+<p id="sub">veces se bajó el instalador</p>
+<p id="nuevas"></p>
+<table><thead><tr><th>Versión</th><th>Publicada</th><th>Descargas</th></tr></thead><tbody id="filas"></tbody></table>
+<button id="otra" type="button">Actualizar</button>
+<p class="nota">El número lo cuenta GitHub. Son descargas, no personas: si alguien lo baja dos veces, suma dos. No se guarda ningún dato de quién descarga.</p>
+</main>
+<script>
+// El dueño sale de la propia dirección de la página: si cambia el nombre de la cuenta, sigue andando.
+const duenio = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'simoncosas222-sys';
+const $ = id => document.getElementById(id);
+async function cargar() {
+  $('otra').disabled = true;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${duenio}/WALD/releases?per_page=100`, {cache: 'no-store'});
+    if (!r.ok) throw new Error(r.status);
+    const versiones = (await r.json()).map(v => ({
+      nombre: v.tag_name.replace(/^v/, ''),
+      fecha: new Date(v.published_at).toLocaleDateString('es-AR', {day: 'numeric', month: 'short', year: 'numeric'}),
+      n: v.assets.filter(a => a.name.endsWith('.exe')).reduce((s, a) => s + a.download_count, 0)
+    }));
+    const total = versiones.reduce((s, v) => s + v.n, 0);
+    $('total').textContent = total.toLocaleString('es-AR');
+    $('sub').textContent = total === 1 ? 'vez se bajó el instalador' : 'veces se bajó el instalador';
+    $('filas').replaceChildren(...versiones.map(v => {
+      const tr = document.createElement('tr');
+      for (const t of [v.nombre, v.fecha, v.n.toLocaleString('es-AR')]) tr.insertCell().textContent = t;
+      return tr;
+    }));
+    let antes = null;
+    try { antes = localStorage.getItem('wald-descargas'); localStorage.setItem('wald-descargas', total); } catch {}
+    const dif = antes === null ? 0 : total - Number(antes);
+    $('nuevas').textContent = antes === null ? '' : dif > 0 ? `+${dif.toLocaleString('es-AR')} desde la última vez que miraste` : 'Sin descargas nuevas desde la última vez que miraste';
+  } catch {
+    if ($('total').textContent === '…') $('total').textContent = '–';
+    $('nuevas').textContent = 'No se pudo consultar a GitHub. Probá de nuevo en un rato.';
+  }
+  $('otra').disabled = false;
+}
+$('otra').onclick = cargar;
+cargar();
+</script>
+</body>
+</html>
