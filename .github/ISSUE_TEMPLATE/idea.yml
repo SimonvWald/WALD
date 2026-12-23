@@ -1,0 +1,16 @@
+name: Proponer una idea
+description: Algo que te gustaría que WALD tenga
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría?
+      description: Fijate antes si alguien ya lo pidió. Si está, dejale un 👍 para que suba en la lista.
+    validations:
+      required: true
+  - type: textarea
+    id: para
+    attributes:
+      label: ¿Para qué lo usarías?
