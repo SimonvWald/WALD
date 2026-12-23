@@ -1,0 +1,52 @@
+name: Reportar una falla
+description: Algo de WALD no anda como debería
+title: "[Falla] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por avisar. **Este reporte es público:** no pegues tu clave de transmisión, el link de tus alertas ni el archivo `vivo.ini`.
+  - type: textarea
+    id: que
+    attributes:
+      label: ¿Qué pasó?
+      description: Contalo con tus palabras. Si podés, sumá una captura (tapá tus datos).
+      placeholder: "Ejemplo: estaba en vivo en Kick y se dejó de escuchar el juego."
+    validations:
+      required: true
+  - type: textarea
+    id: pasos
+    attributes:
+      label: ¿Qué estabas haciendo?
+      placeholder: "Ejemplo: abrí WALD, elegí la escena Juegos, salí en vivo y a los 5 minutos se cortó."
+  - type: dropdown
+    id: parte
+    attributes:
+      label: ¿En qué parte?
+      options: [Transmisión en vivo, Grabación o clips, Sonido, Cámara, Captura del juego o la pantalla, Escenas, Alertas o chat, Instalación, Otra]
+    validations:
+      required: true
+  - type: dropdown
+    id: siempre
+    attributes:
+      label: ¿Pasa siempre?
+      options: ["Sí, siempre", A veces, Pasó una sola vez]
+  - type: input
+    id: version
+    attributes:
+      label: Versión de WALD
+      description: Está en Configuración de Windows, Aplicaciones instaladas, WALD.
+      placeholder: "1.0.1"
+  - type: input
+    id: pc
+    attributes:
+      label: Tu PC
+      placeholder: "Windows 11, Ryzen 5 2400G, RX 580, 16 GB"
+  - type: checkboxes
+    id: claves
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: Revisé que no haya claves ni datos personales en el texto o las imágenes.
+          required: true
