@@ -26,11 +26,12 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 h2{font-size:20px;margin:40px 0 4px}
 .barras{display:flex;align-items:flex-end;gap:2px;height:140px;margin:16px 0 0;border-bottom:1px solid #4a5288}
 .barras div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+.barras div{min-width:0}
 .barras i{display:block;width:100%;max-width:18px;background:var(--rosa);border-radius:4px 4px 0 0}
 .barras div:hover{background:#1b2145}
 .eje{display:flex;justify-content:space-between;color:var(--soft);font-size:14px;margin:4px 0 0}
 label{display:block;color:var(--soft);font-size:16px;margin-top:12px}
-select{min-height:44px;margin-left:8px;padding:0 12px;border-radius:10px;border:1px solid #4a5288;background:#1b2145;color:var(--ink);font:inherit}
+select{display:block;width:100%;min-height:44px;margin-top:4px;padding:0 12px;border-radius:10px;border:1px solid #4a5288;background:#1b2145;color:var(--ink);font:inherit}
 .nota{color:var(--soft);font-size:16px}
 </style>
 </head>
