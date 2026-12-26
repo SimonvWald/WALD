@@ -100,7 +100,7 @@ async function cargar() {
     $('filas').replaceChildren();
     for (const v of versiones) {
       const tag = v.tag_name.replace(/^v/, '');
-      const n = v.assets.filter(a => a.name.endsWith('.exe')).reduce((s, a) => s + a.download_count, 0);
+      const n = v.assets.filter(a => /\.(exe|msi)$/.test(a.name)).reduce((s, a) => s + a.download_count, 0);
       fila($('filas'), [tag, new Date(v.published_at).toLocaleDateString('es-AR', {timeZone: zona, day: 'numeric', month: 'short', year: 'numeric'}), num(n)]);
       // Lo que se bajó después de la última revisión todavía no está anotado: se suma acá.
       const nuevas = n - (datos.cuenta[tag] ?? 0);

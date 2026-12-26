@@ -16,7 +16,7 @@ def contar(versiones, datos, ahora):
         if v.get('draft') or numero(v['tag_name']) < DESDE:
             continue
         tag = v['tag_name'].lstrip('v')
-        n = sum(a['download_count'] for a in v['assets'] if a['name'].endswith('.exe'))
+        n = sum(a['download_count'] for a in v['assets'] if a['name'].endswith(('.exe', '.msi')))
         nuevas = n - datos['cuenta'].get(tag, 0)
         if nuevas > 0:
             desde = datos['revisado'] if tag in datos['cuenta'] else max(v['published_at'], datos['revisado'] or '')

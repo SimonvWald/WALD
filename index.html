@@ -135,7 +135,7 @@ footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center
       <svg viewBox="0 0 16 16" aria-label="Windows"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>
       1.0.4 · 25 de diciembre</div>
     <div class="dls" id="descargar">
-      <a class="btn" id="bajar" href="https://github.com/SimonvWald/WALD/releases/latest/download/WALD-Instalar.exe"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>Windows</a>
+      <a class="btn" id="bajar" href="https://github.com/SimonvWald/WALD/releases/latest/download/WALD-Instalar.msi"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>Windows</a>
     </div>
     <p class="ojo">Windows puede mostrar un aviso al instalarlo. <button type="button" id="porque">Por qué y qué hacer</button></p>
     <p id="bajadas" hidden style="margin-top:14px;font-weight:700;color:var(--soft)"></p>
@@ -187,7 +187,7 @@ footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center
   <h2>Antes de instalar</h2>
   <div class="rule"></div>
   <ul class="req">
-    <li><b>Windows 10 u 11 de 64 bits.</b> El instalador es un solo archivo, WALD-Instalar.exe, y no pide ser administrador.</li>
+    <li><b>Windows 10 u 11 de 64 bits.</b> El instalador es un solo archivo, WALD-Instalar.msi, y no pide ser administrador.</li>
     <li><b>Si aparece «Windows protegió tu PC»:</b> es porque WALD es nuevo y todavía no tiene firma digital, que es paga. Tocá «Más información» y después «Ejecutar de todas formas».</li>
     <li><b>Para empezar:</b> pegá la clave de transmisión de Kick (o de otra plataforma) en Destinos, agregá tu juego y apretá «Salir en vivo».</li>
     <li><b>Para desinstalar:</b> desde Configuración de Windows, en Aplicaciones. Tus grabaciones y clips quedan guardados.</li>
@@ -223,7 +223,7 @@ footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center
   <p id="bajando" hidden><b>WALD ya se está descargando.</b></p>
   <p>WALD es nuevo y todavía no tiene firma digital, un certificado pago que le dice a Windows quién hizo el programa. Por eso puede avisarte que no lo conoce.</p>
   <ol>
-    <li>Abrí <b>WALD-Instalar.exe</b>.</li>
+    <li>Abrí <b>WALD-Instalar.msi</b>.</li>
     <li>Si dice «Windows protegió tu PC», tocá <b>Más información</b>.</li>
     <li>Tocá <b>Ejecutar de todas formas</b>.</li>
   </ol>
@@ -243,7 +243,7 @@ footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center
 // Cuántas veces se descargó, según GitHub. Se muestra recién desde 100.
 const duenio = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'SimonvWald';
 fetch(`https://api.github.com/repos/${duenio}/WALD/releases?per_page=100`).then(r => r.ok ? r.json() : []).then(v => {
-  const n = v.flatMap(x => x.assets).filter(a => a.name.endsWith('.exe')).reduce((s, a) => s + a.download_count, 0);
+  const n = v.flatMap(x => x.assets).filter(a => /\.(exe|msi)$/.test(a.name)).reduce((s, a) => s + a.download_count, 0);
   const p = document.getElementById('bajadas');
   if (n >= 100) { p.textContent = `${n.toLocaleString('es-AR')} descargas`; p.hidden = false; }
 }).catch(() => {});
