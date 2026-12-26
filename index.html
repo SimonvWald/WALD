@@ -108,6 +108,16 @@ td{color:var(--soft)}
 .req li{color:var(--soft)}
 .req b{color:var(--ink)}
 footer{border-top:0}
+.ojo{margin-top:14px;font-size:16px;color:var(--soft)}
+.ojo button{background:none;border:0;padding:10px 4px;color:var(--blue);font:inherit;text-decoration:underline;cursor:pointer}
+.aviso{width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:0;border-radius:18px;padding:28px;background:#171c3a;color:var(--ink);text-align:left;box-shadow:0 30px 80px -10px #000,0 0 0 1px #2c3462}
+.aviso::backdrop{background:#060813cc}
+.aviso h2{display:block;font-size:30px}
+.aviso p{margin-top:12px;color:var(--soft)}
+.aviso ol{margin:16px 0 0;padding-left:22px;display:grid;gap:8px}
+.aviso b{color:var(--ink)}
+.aviso .btn{width:100%;margin-top:22px;border:0;font-family:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
 footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center;padding:28px 0;border-top:1px solid #222b62}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
@@ -125,8 +135,9 @@ footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center
       <svg viewBox="0 0 16 16" aria-label="Windows"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>
       1.0.3 · 25 de diciembre</div>
     <div class="dls" id="descargar">
-      <a class="btn" href="https://github.com/SimonvWald/WALD/releases/latest/download/WALD-Instalar.exe"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>Windows</a>
+      <a class="btn" id="bajar" href="https://github.com/SimonvWald/WALD/releases/latest/download/WALD-Instalar.exe"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>Windows</a>
     </div>
+    <p class="ojo">Windows puede mostrar un aviso al instalarlo. <button type="button" id="porque">Por qué y qué hacer</button></p>
     <p id="bajadas" hidden style="margin-top:14px;font-weight:700;color:var(--soft)"></p>
     <div class="lead">
       <p>Programa gratis para transmitir y grabar desde Windows.</p>
@@ -173,7 +184,7 @@ footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center
   <div class="rule"></div>
   <ul class="req">
     <li><b>Windows 10 u 11 de 64 bits.</b> El instalador es un solo archivo, WALD-Instalar.exe, y no pide ser administrador.</li>
-    <li><b>Si aparece «Windows protegió tu PC»:</b> es porque la app es nueva. Tocá «Más información» y después «Ejecutar de todas formas».</li>
+    <li><b>Si aparece «Windows protegió tu PC»:</b> es porque WALD es nuevo y todavía no tiene firma digital, que es paga. Tocá «Más información» y después «Ejecutar de todas formas».</li>
     <li><b>Para empezar:</b> pegá la clave de transmisión de Kick (o de otra plataforma) en Destinos, agregá tu juego y apretá «Salir en vivo».</li>
     <li><b>Para desinstalar:</b> desde Configuración de Windows, en Aplicaciones. Tus grabaciones y clips quedan guardados.</li>
     <li><b>Anticheat:</b> WALD no toca los archivos de los juegos ni se mete en su memoria.</li>
@@ -203,7 +214,28 @@ footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center
 
 <footer><div class="wrap">Valorant es una marca de Riot Games. OBS Studio y Streamlabs son marcas de sus dueños. WALD no está asociado con ninguno de ellos.</div></footer>
 
+<dialog class="aviso" id="aviso" aria-labelledby="aviso-t">
+  <h2 id="aviso-t">Puede saltar un aviso de Windows</h2>
+  <p id="bajando" hidden><b>WALD ya se está descargando.</b></p>
+  <p>WALD es nuevo y todavía no tiene firma digital, un certificado pago que le dice a Windows quién hizo el programa. Por eso puede avisarte que no lo conoce.</p>
+  <ol>
+    <li>Abrí <b>WALD-Instalar.exe</b>.</li>
+    <li>Si dice «Windows protegió tu PC», tocá <b>Más información</b>.</li>
+    <li>Tocá <b>Ejecutar de todas formas</b>.</li>
+  </ol>
+  <p><b>No desactives el antivirus.</b> Si te lo bloquea o dice que encontró una amenaza, no lo instales y <a href="https://github.com/SimonvWald/WALD/issues/new/choose">contanos qué cartel salió</a>. Bajá WALD solo desde esta página.</p>
+  <button class="btn" type="button" id="entendido">Entendido</button>
+</dialog>
 <script>
+// Al descargar, explica el aviso de Windows. La descarga sigue sola: el cartel no la frena.
+{
+  const aviso = document.getElementById('aviso');
+  const abrir = bajando => { document.getElementById('bajando').hidden = !bajando; if (!aviso.open) aviso.showModal(); };
+  document.getElementById('bajar').addEventListener('click', () => abrir(true));
+  document.getElementById('porque').onclick = () => abrir(false);
+  document.getElementById('entendido').onclick = () => aviso.close();
+  aviso.onclick = e => { if (e.target === aviso) aviso.close(); };
+}
 // Cuántas veces se descargó, según GitHub. Se muestra recién desde 100.
 const duenio = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'SimonvWald';
 fetch(`https://api.github.com/repos/${duenio}/WALD/releases?per_page=100`).then(r => r.ok ? r.json() : []).then(v => {
