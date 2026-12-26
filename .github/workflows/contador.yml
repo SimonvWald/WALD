@@ -1,0 +1,31 @@
+name: Contador de descargas
+on:
+  schedule:
+    - cron: '3,18,33,48 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: contador
+jobs:
+  contar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Anotar las descargas nuevas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir ../c
+          if git fetch -q origin contador; then git show FETCH_HEAD:descargas.json > ../c/descargas.json; fi
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > ../c/versiones.json
+          python3 .github/scripts/contar.py ../c/versiones.json ../c/descargas.json
+          rm ../c/versiones.json
+          cd ../c
+          git init -q -b contador
+          git config user.name WALD
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add descargas.json
+          git commit -qm "Descargas"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" contador

@@ -23,6 +23,14 @@ th{color:var(--soft);font-weight:500;font-size:16px}
 th:last-child,td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 button{min-height:48px;padding:0 24px;border:0;border-radius:12px;background:var(--rosa);color:#2a0715;font:inherit;font-weight:700;cursor:pointer}
 button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+h2{font-size:20px;margin:40px 0 4px}
+.barras{display:flex;align-items:flex-end;gap:2px;height:140px;margin:16px 0 0;border-bottom:1px solid #4a5288}
+.barras div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+.barras i{display:block;width:100%;max-width:18px;background:var(--rosa);border-radius:4px 4px 0 0}
+.barras div:hover{background:#1b2145}
+.eje{display:flex;justify-content:space-between;color:var(--soft);font-size:14px;margin:4px 0 0}
+label{display:block;color:var(--soft);font-size:16px;margin-top:12px}
+select{min-height:44px;margin-left:8px;padding:0 12px;border-radius:10px;border:1px solid #4a5288;background:#1b2145;color:var(--ink);font:inherit}
 .nota{color:var(--soft);font-size:16px}
 </style>
 </head>
@@ -30,38 +38,83 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 <main>
 <header><img src="img/logo.png" alt=""><h1>Descargas de WALD</h1></header>
 <p id="total" aria-live="polite">…</p>
-<p id="sub">veces se bajó el instalador</p>
+<p id="sub">descargas hoy</p>
 <p id="nuevas"></p>
+<h2>A qué hora</h2>
+<label>Día <select id="dia"></select></label>
+<div class="barras" id="barras" role="img" aria-label="Descargas por hora. El detalle está en la tabla de abajo."></div>
+<p class="eje"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>23 h</span></p>
+<table><thead><tr><th>Entre qué horas</th><th>Versión</th><th>Descargas</th></tr></thead><tbody id="horas"></tbody></table>
+<h2>Por versión</h2>
 <table><thead><tr><th>Versión</th><th>Publicada</th><th>Descargas</th></tr></thead><tbody id="filas"></tbody></table>
 <button id="otra" type="button">Actualizar</button>
-<p class="nota">El número lo cuenta GitHub. Son descargas, no personas: si alguien lo baja dos veces, suma dos. No se guarda ningún dato de quién descarga.</p>
+<p class="nota">Cuenta desde la versión 1.0.3, con hora de Argentina. GitHub solo dice el total, así que se revisa cada 15 minutos más o menos (a veces tarda más) y se anota cuántas se sumaron. Son descargas, no personas: si alguien lo baja dos veces, suma dos. No se guarda ningún dato de quién descarga.</p>
 </main>
 <script>
 // El dueño sale de la propia dirección de la página: si cambia el nombre de la cuenta, sigue andando.
 const duenio = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'SimonvWald';
 const $ = id => document.getElementById(id);
+const zona = 'America/Argentina/Buenos_Aires';
+const dia = d => new Date(d).toLocaleDateString('en-CA', {timeZone: zona});
+const hora = d => new Date(d).toLocaleTimeString('es-AR', {timeZone: zona, hour: '2-digit', minute: '2-digit', hour12: false});
+const nroHora = d => Number(new Date(d).toLocaleTimeString('en-GB', {timeZone: zona, hour: '2-digit'}).slice(0, 2));
+const nombreDia = d => new Date(d + 'T12:00:00-03:00').toLocaleDateString('es-AR', {timeZone: zona, weekday: 'long', day: 'numeric', month: 'long'});
+const num = n => n.toLocaleString('es-AR');
+const suma = l => l.reduce((s, c) => s + c.n, 0);
+let cambios = [];
+
+function fila(tabla, celdas) {
+  const tr = tabla.insertRow();
+  for (const t of celdas) tr.insertCell().textContent = t;
+}
+function mostrarDia() {
+  const lista = cambios.filter(c => dia(c.hasta) === $('dia').value);
+  const horas = Array(24).fill(0);
+  // Si pasó más de una hora y media entre dos revisiones, no se sabe la hora: va solo en la tabla.
+  for (const c of lista) if (new Date(c.hasta) - new Date(c.desde) <= 90 * 60000) horas[nroHora(c.hasta)] += c.n;
+  const max = Math.max(1, ...horas);
+  $('barras').replaceChildren(...horas.map((n, h) => {
+    const d = document.createElement('div');
+    d.title = `${h} h: ${num(n)} ${n === 1 ? 'descarga' : 'descargas'}`;
+    if (n) { const i = document.createElement('i'); i.style.height = `${n / max * 82}%`; d.append(num(n), i); }
+    return d;
+  }));
+  $('horas').replaceChildren();
+  for (const c of [...lista].reverse()) {
+    const antes = dia(c.desde) === dia(c.hasta) ? hora(c.desde) : `${hora(c.desde)} del día anterior`;
+    fila($('horas'), [`${antes} a ${hora(c.hasta)}`, c.version, num(c.n)]);
+  }
+  if (!lista.length) fila($('horas'), ['Todavía no hubo descargas', '', '0']);
+}
 async function cargar() {
   $('otra').disabled = true;
   try {
-    const r = await fetch(`https://api.github.com/repos/${duenio}/WALD/releases?per_page=100`, {cache: 'no-store'});
-    if (!r.ok) throw new Error(r.status);
-    const versiones = (await r.json()).map(v => ({
-      nombre: v.tag_name.replace(/^v/, ''),
-      fecha: new Date(v.published_at).toLocaleDateString('es-AR', {day: 'numeric', month: 'short', year: 'numeric'}),
-      n: v.assets.filter(a => a.name.endsWith('.exe')).reduce((s, a) => s + a.download_count, 0)
-    }));
-    const total = versiones.reduce((s, v) => s + v.n, 0);
-    $('total').textContent = total.toLocaleString('es-AR');
-    $('sub').textContent = total === 1 ? 'vez se bajó el instalador' : 'veces se bajó el instalador';
-    $('filas').replaceChildren(...versiones.map(v => {
-      const tr = document.createElement('tr');
-      for (const t of [v.nombre, v.fecha, v.n.toLocaleString('es-AR')]) tr.insertCell().textContent = t;
-      return tr;
-    }));
-    let antes = null;
-    try { antes = localStorage.getItem('wald-descargas'); localStorage.setItem('wald-descargas', total); } catch {}
-    const dif = antes === null ? 0 : total - Number(antes);
-    $('nuevas').textContent = antes === null ? '' : dif > 0 ? `+${dif.toLocaleString('es-AR')} desde la última vez que miraste` : 'Sin descargas nuevas desde la última vez que miraste';
+    const pedir = async u => { const r = await fetch(u, {cache: 'no-store'}); if (!r.ok) throw new Error(r.status); return r.json(); };
+    const [versiones, datos] = await Promise.all([
+      pedir(`https://api.github.com/repos/${duenio}/WALD/releases?per_page=100`),
+      pedir(`https://raw.githubusercontent.com/${duenio}/WALD/contador/descargas.json?${Date.now()}`)
+    ]);
+    const ahora = new Date().toISOString();
+    cambios = [...datos.cambios];
+    $('filas').replaceChildren();
+    for (const v of versiones) {
+      const tag = v.tag_name.replace(/^v/, '');
+      const n = v.assets.filter(a => a.name.endsWith('.exe')).reduce((s, a) => s + a.download_count, 0);
+      fila($('filas'), [tag, new Date(v.published_at).toLocaleDateString('es-AR', {timeZone: zona, day: 'numeric', month: 'short', year: 'numeric'}), num(n)]);
+      // Lo que se bajó después de la última revisión todavía no está anotado: se suma acá.
+      const nuevas = n - (datos.cuenta[tag] ?? 0);
+      if (nuevas > 0 && (tag in datos.cuenta || v.published_at > datos.revisado))
+        cambios.push({version: tag, n: nuevas, desde: tag in datos.cuenta ? datos.revisado : v.published_at, hasta: ahora});
+    }
+    const hoy = dia(ahora), deHoy = suma(cambios.filter(c => dia(c.hasta) === hoy));
+    $('total').textContent = num(deHoy);
+    $('sub').textContent = deHoy === 1 ? 'descarga hoy' : 'descargas hoy';
+    $('nuevas').textContent = `${num(suma(cambios))} en total desde la versión 1.0.3`;
+    const elegido = $('dia').value;
+    const dias = [...new Set([hoy, ...cambios.map(c => dia(c.hasta))])].sort().reverse();
+    $('dia').replaceChildren(...dias.map(d => new Option(`${nombreDia(d)} (${num(suma(cambios.filter(c => dia(c.hasta) === d)))})`, d)));
+    if (dias.includes(elegido)) $('dia').value = elegido;
+    mostrarDia();
   } catch {
     if ($('total').textContent === '…') $('total').textContent = '–';
     $('nuevas').textContent = 'No se pudo consultar a GitHub. Probá de nuevo en un rato.';
@@ -69,6 +122,7 @@ async function cargar() {
   $('otra').disabled = false;
 }
 $('otra').onclick = cargar;
+$('dia').onchange = mostrarDia;
 cargar();
 </script>
 </body>
