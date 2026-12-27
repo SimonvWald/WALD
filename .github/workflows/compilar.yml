@@ -1,0 +1,25 @@
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/compilar.yml']
+  pull_request:
+    paths: ['app/**', '.github/workflows/compilar.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked

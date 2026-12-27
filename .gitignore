@@ -1,0 +1,10 @@
+app/target/
+app/instalador/target/
+*.exe
+*.msi
+vivo.ini
+vivo.log
+vivo-escenas.json
+destinos.txt
+privado.txt
+__pycache__/

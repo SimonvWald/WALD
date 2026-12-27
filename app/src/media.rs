@@ -1,0 +1,548 @@
+//! Fuentes «de diseño»: texto (también cartel, cuenta regresiva y contador), GIF animado y video.
+//! El texto se dibuja con GDI; el GIF y el video se decodifican en otro hilo, así abrir una
+//! fuente pesada nunca frena la imagen del stream.
+use crate::capture::Gpu;
+use crate::gfx;
+use crate::scene::TextStyle;
+use crate::sources::VideoSource;
+use anyhow::{Context, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use windows::core::{Interface, PCWSTR};
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::*;
+
+/// Textura que se sube desde la CPU y se recrea si cambia el tamaño.
+struct Tex {
+    tex: ID3D11Texture2D,
+    srv: ID3D11ShaderResourceView,
+    w: u32,
+    h: u32,
+}
+
+impl Tex {
+    fn upload(slot: &mut Option<Tex>, gpu: &Gpu, px: &[u8], w: u32, h: u32) -> Result<()> {
+        if slot.as_ref().map(|t| (t.w, t.h)) != Some((w, h)) {
+            let tex = gfx::texture(&gpu.device, w.max(1), h.max(1), DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, Some((px, w * 4)))?;
+            *slot = Some(Tex { srv: gfx::srv(&gpu.device, &tex)?, tex, w, h });
+            return Ok(());
+        }
+        let t = slot.as_ref().unwrap();
+        unsafe { gpu.context.UpdateSubresource(&t.tex, 0, None, px.as_ptr() as *const _, w * 4, 0) };
+        Ok(())
+    }
+}
+
+// ---------- Texto, cartel, cuenta regresiva y contador ----------
+
+/// Lo que dice el texto ahora. `{}` en el texto se reemplaza por el número o el tiempo;
+/// si no está, se agrega al final.
+pub fn text_now(st: &TextStyle, elapsed: Duration) -> String {
+    let value = match st.mode {
+        1 => {
+            let left = (st.secs as u64).saturating_sub(elapsed.as_secs());
+            if left == 0 && !st.done_text.trim().is_empty() {
+                return st.done_text.clone();
+            }
+            if left >= 3600 {
+                format!("{}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60)
+            } else {
+                format!("{:02}:{:02}", left / 60, left % 60)
+            }
+        }
+        2 => st.count.to_string(),
+        _ => return st.text.clone(),
+    };
+    if st.text.contains("{}") {
+        st.text.replacen("{}", &value, 1)
+    } else if st.text.trim().is_empty() {
+        value
+    } else {
+        format!("{} {}", st.text.trim_end(), value)
+    }
+}
+
+/// El mismo texto con los dígitos cambiados por el más ancho: así el tamaño no salta
+/// mientras corre la cuenta.
+fn widest(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect()
+}
+
+/// Dibuja el texto (y el cartel de fondo si tiene color) en BGRA con alfa directo.
+pub fn render_text(st: &TextStyle, text: &str, measure: &str) -> (Vec<u8>, u32, u32) {
+    let size = st.size.clamp(8, 400) as i32;
+    let pad = if st.bg[3] > 0 { size / 2 + 4 } else { 4 };
+    let outline = if st.outline { (size / 14).max(2) } else { 0 };
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let face = if st.font.trim().is_empty() { "Segoe UI".to_string() } else { st.font.trim().to_string() };
+        let face_w: Vec<u16> = face.encode_utf16().chain(Some(0)).collect();
+        let weight = if st.bold { 800 } else { 400 };
+        let font = CreateFontW(-size, 0, 0, 0, weight, st.italic as u32, 0, 0, DEFAULT_CHARSET.0 as u32, OUT_TT_PRECIS.0 as u32, CLIP_DEFAULT_PRECIS.0 as u32, ANTIALIASED_QUALITY.0 as u32, (DEFAULT_PITCH.0 | FF_SWISS.0) as u32, PCWSTR(face_w.as_ptr()));
+        let prev = SelectObject(dc, font);
+        let flags = DT_NOPREFIX | DT_CENTER;
+        // Medida: lo más grande entre el texto y el de referencia (el número más ancho).
+        let (mut tw, mut th) = (1, 1);
+        for m in [text, measure] {
+            let m = if m.trim().is_empty() { " " } else { m };
+            let mut mt: Vec<u16> = m.encode_utf16().collect();
+            let mut rc = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 4000, bottom: 4000 };
+            DrawTextW(dc, &mut mt, &mut rc, flags | DT_CALCRECT);
+            tw = tw.max((rc.right - rc.left).clamp(1, 3800));
+            th = th.max((rc.bottom - rc.top).clamp(1, 3800));
+        }
+        let (w, h) = (tw + 2 * (pad + outline), th + 2 * (pad + outline));
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let mut mask = vec![0u8; (w * h) as usize];
+        if let Ok(bmp) = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let old = SelectObject(dc, bmp);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
+            let mut t: Vec<u16> = text.encode_utf16().collect();
+            let mut rc = windows::Win32::Foundation::RECT { left: pad + outline, top: pad + outline, right: w - pad - outline, bottom: h - pad - outline };
+            DrawTextW(dc, &mut t, &mut rc, flags);
+            let src = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
+            for (i, m) in mask.iter_mut().enumerate() {
+                *m = src[i * 4 + 1];
+            }
+            SelectObject(dc, old);
+            let _ = DeleteObject(bmp);
+        }
+        SelectObject(dc, prev);
+        let _ = DeleteObject(font);
+        let _ = DeleteDC(dc);
+
+        // Contorno: el texto «engordado» unos píxeles, en negro.
+        let ring = if outline > 0 {
+            let r = outline;
+            let mut out = vec![0u8; mask.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let mut best = 0u8;
+                    'n: for dy in -r..=r {
+                        for dx in -r..=r {
+                            if dx * dx + dy * dy > r * r {
+                                continue;
+                            }
+                            let (nx, ny) = (x + dx, y + dy);
+                            if nx >= 0 && ny >= 0 && nx < w && ny < h {
+                                best = best.max(mask[(ny * w + nx) as usize]);
+                                if best == 255 {
+                                    break 'n;
+                                }
+                            }
+                        }
+                    }
+                    out[(y * w + x) as usize] = best;
+                }
+            }
+            Some(out)
+        } else {
+            None
+        };
+
+        let [tr, tg, tb, ta] = st.color;
+        let [br, bg, bb, ba] = st.bg;
+        let radius = (size as f32 * 0.35).max(6.0);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                // Fondo del cartel con esquinas redondeadas.
+                let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                if ba > 0 {
+                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let cx = fx.clamp(radius, w as f32 - radius);
+                    let cy = fy.clamp(radius, h as f32 - radius);
+                    let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+                    let shape = (radius - d + 0.5).clamp(0.0, 1.0);
+                    (r, g, b, a) = (br as f32, bg as f32, bb as f32, ba as f32 * shape);
+                }
+                // Contorno negro, abajo del texto.
+                if let Some(ring) = &ring {
+                    let o = ring[i] as f32 / 255.0 * (ta as f32 / 255.0);
+                    let na = o * 255.0 + a * (1.0 - o);
+                    if na > 0.0 {
+                        r = (0.0 * o * 255.0 + r * a * (1.0 - o)) / na;
+                        g = (0.0 * o * 255.0 + g * a * (1.0 - o)) / na;
+                        b = (0.0 * o * 255.0 + b * a * (1.0 - o)) / na;
+                    }
+                    a = na;
+                }
+                let c = mask[i] as f32 / 255.0 * (ta as f32 / 255.0);
+                let na = c * 255.0 + a * (1.0 - c);
+                if na > 0.0 {
+                    r = (tr as f32 * c * 255.0 + r * a * (1.0 - c)) / na;
+                    g = (tg as f32 * c * 255.0 + g * a * (1.0 - c)) / na;
+                    b = (tb as f32 * c * 255.0 + b * a * (1.0 - c)) / na;
+                }
+                a = na;
+                px[i * 4] = b.clamp(0.0, 255.0) as u8;
+                px[i * 4 + 1] = g.clamp(0.0, 255.0) as u8;
+                px[i * 4 + 2] = r.clamp(0.0, 255.0) as u8;
+                px[i * 4 + 3] = a.clamp(0.0, 255.0) as u8;
+            }
+        }
+        (px, w as u32, h as u32)
+    }
+}
+
+pub struct TextSource {
+    style: TextStyle,
+    start: Instant,
+    shown: Option<String>,
+    tex: Option<Tex>,
+}
+
+impl TextSource {
+    pub fn new(style: TextStyle) -> Self {
+        Self { style, start: Instant::now(), shown: None, tex: None }
+    }
+}
+
+impl VideoSource for TextSource {
+    fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        let text = text_now(&self.style, self.start.elapsed());
+        if self.shown.as_deref() == Some(text.as_str()) {
+            return Ok(false);
+        }
+        // En la cuenta y el contador se mide con el número más ancho, para que no salte de tamaño.
+        let measure = match self.style.mode {
+            1 => widest(&text_now(&self.style, Duration::ZERO)),
+            2 => {
+                let mut s = self.style.clone();
+                s.count = if s.count < 0 { -888 } else { 888 };
+                widest(&text_now(&s, Duration::ZERO))
+            }
+            _ => String::new(),
+        };
+        let (px, w, h) = render_text(&self.style, &text, &measure);
+        Tex::upload(&mut self.tex, gpu, &px, w, h)?;
+        self.shown = Some(text);
+        Ok(true)
+    }
+
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        self.tex.as_ref().map(|t| (&t.srv, t.w, t.h))
+    }
+
+    fn opaque(&self) -> bool {
+        false
+    }
+}
+
+// ---------- GIF animado ----------
+
+/// Memoria máxima de un GIF de escena ya decodificado.
+const GIF_BUDGET: usize = 160 << 20;
+/// Lado más largo con que se decodifica un GIF de escena.
+const GIF_MAX_SIDE: u32 = 1280;
+
+/// Tamaño de un GIF leyendo solo el encabezado.
+pub fn gif_size(path: &str) -> Option<(u32, u32)> {
+    let mut head = [0u8; 10];
+    use std::io::Read;
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if &head[..3] != b"GIF" {
+        return None;
+    }
+    let w = u16::from_le_bytes([head[6], head[7]]) as u32;
+    let h = u16::from_le_bytes([head[8], head[9]]) as u32;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// Si el archivo es un GIF con más de un cuadro (los GIF quietos van como imagen común).
+pub fn is_animated_gif(path: &str) -> bool {
+    if !path.to_ascii_lowercase().ends_with(".gif") {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    let mut opts = gif::DecodeOptions::new();
+    opts.set_color_output(gif::ColorOutput::Indexed);
+    let Ok(mut d) = opts.read_info(std::io::BufReader::new(file)) else { return false };
+    let mut n = 0;
+    while let Ok(Some(_)) = d.next_frame_info() {
+        n += 1;
+        if n > 1 {
+            return true;
+        }
+    }
+    false
+}
+
+pub struct GifSource {
+    gif: Arc<Mutex<Option<Result<Arc<crate::alerts::Gif>, String>>>>,
+    start: Instant,
+    frame: Option<usize>,
+    tex: Option<Tex>,
+}
+
+impl GifSource {
+    pub fn new(path: &str) -> Self {
+        let gif = Arc::new(Mutex::new(None));
+        let (slot, p) = (gif.clone(), path.to_string());
+        let _ = std::thread::Builder::new().name("gif".into()).spawn(move || {
+            let (w, h) = gif_size(&p).unwrap_or((800, 600));
+            let k = (GIF_MAX_SIDE as f32 / w.max(h) as f32).min(1.0);
+            let (mw, mh) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+            let r = crate::alerts::decode_gif_with(&p, mw, mh, GIF_BUDGET).map(Arc::new).map_err(|e| format!("{e:#}"));
+            match &r {
+                Ok(g) => log::info!("GIF {p}: {}×{}, {} cuadros", g.w, g.h, g.frame_count()),
+                Err(e) => log::warn!("GIF {p}: {e}"),
+            }
+            *slot.lock().unwrap() = Some(r);
+        });
+        Self { gif, start: Instant::now(), frame: None, tex: None }
+    }
+}
+
+impl VideoSource for GifSource {
+    fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        let g = match &*self.gif.lock().unwrap() {
+            None => return Ok(false),
+            Some(Err(e)) => anyhow::bail!("{e}"),
+            Some(Ok(g)) => g.clone(),
+        };
+        let i = g.frame_at(self.start.elapsed().as_millis() as u32);
+        if self.frame == Some(i) {
+            return Ok(false);
+        }
+        self.frame = Some(i);
+        Tex::upload(&mut self.tex, gpu, g.frame_pixels(i), g.w, g.h)?;
+        Ok(true)
+    }
+
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        self.tex.as_ref().map(|t| (&t.srv, t.w, t.h))
+    }
+
+    fn opaque(&self) -> bool {
+        false
+    }
+}
+
+// ---------- Video (mp4, mov, webm, avi…) ----------
+
+struct Frame {
+    px: Vec<u8>,
+    w: u32,
+    h: u32,
+    seq: u64,
+}
+
+pub struct VideoFileSource {
+    stop: Arc<AtomicBool>,
+    frame: Arc<Mutex<Option<Frame>>>,
+    error: Arc<Mutex<Option<String>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    seq: u64,
+    tex: Option<Tex>,
+}
+
+const VSTREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+
+unsafe fn open_video(path: &str) -> Result<(IMFSourceReader, u32, u32, i32)> {
+    let mut attrs = None;
+    MFCreateAttributes(&mut attrs, 1)?;
+    let attrs = attrs.context("sin atributos")?;
+    attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+    let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    let reader = MFCreateSourceReaderFromURL(PCWSTR(p.as_ptr()), &attrs).with_context(|| format!("no se pudo abrir el video {path}"))?;
+    let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
+    reader.SetStreamSelection(VSTREAM, true).context("el archivo no tiene video")?;
+    let out = MFCreateMediaType()?;
+    out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+    out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+    reader.SetCurrentMediaType(VSTREAM, None, &out).context("Windows no sabe leer este video (probá con un .mp4)")?;
+    let cur = reader.GetCurrentMediaType(VSTREAM)?;
+    let size = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
+    let (w, h) = ((size >> 32) as u32, (size & 0xffff_ffff) as u32);
+    anyhow::ensure!(w > 0 && h > 0 && w <= 4096 && h <= 4096, "el video tiene un tamaño raro");
+    // RGB32 suele venir de abajo hacia arriba (paso negativo).
+    let stride = cur.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or(-(w as i32 * 4));
+    Ok((reader, w, h, stride))
+}
+
+/// Copia un cuadro RGB32 a BGRA de arriba hacia abajo, con el alfa en 255.
+unsafe fn copy_rgb32(buf: &IMFMediaBuffer, w: u32, h: u32, stride: i32, out: &mut Vec<u8>) -> bool {
+    let row = w as usize * 4;
+    out.resize(row * h as usize, 0);
+    let (mut base, mut pitch) = (std::ptr::null_mut::<u8>(), stride as isize);
+    let b2 = buf.cast::<IMF2DBuffer>().ok();
+    let mut locked2d = false;
+    if let Some(b2) = &b2 {
+        let mut p = 0i32;
+        if b2.Lock2D(&mut base, &mut p).is_ok() {
+            pitch = p as isize;
+            locked2d = true;
+        }
+    }
+    if !locked2d {
+        let mut len = 0u32;
+        if buf.Lock(&mut base, None, Some(&mut len)).is_err() {
+            return false;
+        }
+        if (len as usize) < row * h as usize {
+            let _ = buf.Unlock();
+            return false;
+        }
+        if pitch < 0 {
+            // Búfer lineal de abajo hacia arriba: la primera fila de la imagen es la última del búfer.
+            base = base.add(row * (h as usize - 1));
+        }
+    }
+    for y in 0..h as usize {
+        let src = base.offset(y as isize * pitch);
+        std::ptr::copy_nonoverlapping(src, out[y * row..].as_mut_ptr(), row);
+    }
+    for a in out.iter_mut().skip(3).step_by(4) {
+        *a = 255;
+    }
+    if locked2d {
+        let _ = b2.unwrap().Unlock2D();
+    } else {
+        let _ = buf.Unlock();
+    }
+    true
+}
+
+impl VideoFileSource {
+    pub fn new(path: &str, looped: bool) -> Result<Self> {
+        anyhow::ensure!(std::path::Path::new(path).exists(), "no se encontró el video {path}");
+        let stop = Arc::new(AtomicBool::new(false));
+        let frame: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
+        let error = Arc::new(Mutex::new(None));
+        let thread = {
+            let (stop, frame, error, path) = (stop.clone(), frame.clone(), error.clone(), path.to_string());
+            std::thread::Builder::new().name("video".into()).spawn(move || unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let (reader, w, h, stride) = match open_video(&path) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        log::warn!("{e:#}");
+                        *error.lock().unwrap() = Some(format!("{e:#}"));
+                        return;
+                    }
+                };
+                log::info!("video {path}: {w}x{h}");
+                let mut start = Instant::now();
+                let mut seq = 0u64;
+                let mut buf = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let (mut flags, mut ts) = (0u32, 0i64);
+                    let mut sample = None;
+                    if reader.ReadSample(VSTREAM, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample)).is_err() || flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+                        *error.lock().unwrap() = Some("el video dejó de leerse".into());
+                        break;
+                    }
+                    if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                        if !looped {
+                            break;
+                        }
+                        let zero = windows::core::PROPVARIANT::from(0i64);
+                        if reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &zero).is_err() {
+                            break;
+                        }
+                        start = Instant::now();
+                        continue;
+                    }
+                    let Some(sample) = sample else { continue };
+                    // Espera hasta el momento del cuadro (así el video va a velocidad normal).
+                    let due = start + Duration::from_nanos(ts.max(0) as u64 * 100);
+                    loop {
+                        let now = Instant::now();
+                        if now >= due || stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep((due - now).min(Duration::from_millis(50)));
+                    }
+                    // Si la PC se atrasó mucho (por ejemplo, la escena estuvo pausada), se vuelve a sincronizar.
+                    if Instant::now() > due + Duration::from_millis(500) {
+                        start = Instant::now() - Duration::from_nanos(ts.max(0) as u64 * 100);
+                    }
+                    let Ok(mb) = sample.ConvertToContiguousBuffer() else { continue };
+                    if !copy_rgb32(&mb, w, h, stride, &mut buf) {
+                        continue;
+                    }
+                    seq += 1;
+                    let old = frame.lock().unwrap().replace(Frame { px: std::mem::take(&mut buf), w, h, seq });
+                    if let Some(old) = old {
+                        buf = old.px;
+                    }
+                }
+            })?
+        };
+        Ok(Self { stop, frame, error, thread: Some(thread), seq: 0, tex: None })
+    }
+}
+
+impl Drop for VideoFileSource {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl VideoSource for VideoFileSource {
+    fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        if let Some(e) = self.error.lock().unwrap().clone() {
+            if self.tex.is_none() {
+                anyhow::bail!("{e}");
+            }
+        }
+        let f = self.frame.lock().unwrap().take();
+        let Some(f) = f else { return Ok(false) };
+        if f.seq == self.seq {
+            return Ok(false);
+        }
+        self.seq = f.seq;
+        Tex::upload(&mut self.tex, gpu, &f.px, f.w, f.h)?;
+        Ok(true)
+    }
+
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        self.tex.as_ref().map(|t| (&t.srv, t.w, t.h))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn textos_que_cambian() {
+        let mut st = TextStyle::default();
+        st.text = "Empezamos en".into();
+        st.mode = 1;
+        st.secs = 300;
+        assert_eq!(text_now(&st, Duration::ZERO), "Empezamos en 05:00");
+        assert_eq!(text_now(&st, Duration::from_secs(61)), "Empezamos en 03:59");
+        st.done_text = "¡Ya arrancamos!".into();
+        assert_eq!(text_now(&st, Duration::from_secs(400)), "¡Ya arrancamos!");
+        st.mode = 2;
+        st.text = "Muertes: {}".into();
+        st.count = 7;
+        assert_eq!(text_now(&st, Duration::ZERO), "Muertes: 7");
+        let (px, w, h) = render_text(&st, "Muertes: 7", "Muertes: 888");
+        assert!(w > 50 && h > 20 && px.len() == (w * h * 4) as usize);
+        assert!(px.chunks(4).any(|p| p[3] > 200), "el texto se dibujó");
+    }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "wald-instalar"
+version = "1.0.8"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Instalador de WALD: un solo archivo, sin pedir administrador."
+
+[dependencies.windows]
+version = "=0.58.0"
+features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"

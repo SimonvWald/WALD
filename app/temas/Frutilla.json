@@ -1,0 +1,16 @@
+{
+  "nombre": "Frutilla",
+  "autor": "WALD (ejemplo)",
+  "vidrio": true,
+  "opacidad": 0.38,
+  "colores": {
+    "fondo": "#1c0a1246",
+    "panel": "#26101aa0",
+    "control": "#43202fb4",
+    "hover": "#5c2c41c8",
+    "acento": "#ff7aa8",
+    "texto": "#fff0f5",
+    "suave": "#d0a6b6",
+    "en_vivo": "#ff4d4d"
+  }
+}

@@ -1,0 +1,929 @@
+//! Fuentes de video: pantalla (DXGI), ventana de una aplicación (Windows.Graphics.Capture),
+//! cámara (Media Foundation), imagen (WIC) y color. Todas terminan en una textura BGRA de la GPU.
+
+use crate::capture::Gpu;
+use crate::gfx;
+use crate::scene::Source;
+use anyhow::{bail, Context, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use windows::core::{Interface, PCWSTR, PWSTR};
+use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Graphics::SizeInt32;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
+use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub trait VideoSource {
+    /// Trae el cuadro más nuevo, si hay. Devuelve si cambió algo de lo que se ve: cuando ninguna
+    /// fuente cambió, el compositor no vuelve a dibujar.
+    fn update(&mut self, gpu: &Gpu, cursor: bool) -> Result<bool>;
+    /// Textura actual y su tamaño.
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)>;
+    /// Algo chico que va dibujado encima (el puntero del mouse, con alfa premultiplicado), en píxeles de la fuente.
+    fn overlay(&self) -> Option<(&ID3D11ShaderResourceView, [f32; 4])> {
+        None
+    }
+    /// Nadie está mirando ni transmitiendo: deja de capturar y guarda la última imagen. El próximo
+    /// `update` la retoma. Devuelve false si esta fuente no descansa (hay que seguir actualizándola).
+    fn rest(&mut self) -> bool {
+        false
+    }
+    /// Si el alfa de la textura no significa nada (se dibuja opaca).
+    fn opaque(&self) -> bool {
+        true
+    }
+    /// Si el color ya viene multiplicado por el alfa (páginas web).
+    fn premultiplied(&self) -> bool {
+        false
+    }
+}
+
+pub fn open(gpu: &Gpu, source: &Source) -> Result<Box<dyn VideoSource>> {
+    Ok(match source {
+        Source::Monitor { index } => Box::new(MonitorSource::new(gpu, *index)?),
+        Source::Window { exe, title, cursor } => Box::new(WindowSource::new(gpu, exe, title, *cursor)?),
+        Source::Camera { link, name } => Box::new(CameraSource::new(gpu, link, name)?),
+        Source::Image { path } if crate::media::is_animated_gif(path) => Box::new(crate::media::GifSource::new(path)),
+        Source::Image { path } => Box::new(StaticSource::image(gpu, path)?),
+        Source::Text { style } => Box::new(crate::media::TextSource::new(style.clone())),
+        Source::Video { path, looped } => Box::new(crate::media::VideoFileSource::new(path, *looped)?),
+        Source::Color { rgba } => Box::new(StaticSource::color(gpu, *rgba)?),
+        Source::Alerts { style } => Box::new(crate::alerts::AlertSource::new(gpu, style.clone())?),
+        Source::Browser { url, width, height } => Box::new(crate::browser::BrowserSource::new(gpu, url, *width, *height)?),
+    })
+}
+
+struct Target {
+    tex: ID3D11Texture2D,
+    srv: ID3D11ShaderResourceView,
+    w: u32,
+    h: u32,
+}
+
+impl Target {
+    fn new(gpu: &Gpu, w: u32, h: u32, rt: bool) -> Result<Self> {
+        let bind = if rt { D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET } else { D3D11_BIND_SHADER_RESOURCE };
+        let tex = gfx::texture(&gpu.device, w.max(1), h.max(1), DXGI_FORMAT_B8G8R8A8_UNORM, bind, None)?;
+        Ok(Self { srv: gfx::srv(&gpu.device, &tex)?, tex, w, h })
+    }
+}
+
+// ---------- Pantalla ----------
+
+/// Cursor leído de Windows en cada cuadro (posición y forma), así aparece aunque el
+/// mouse esté quieto. La forma se convierte a BGRA solo cuando cambia.
+#[derive(Default)]
+struct Cursor {
+    handle: isize,
+    shape: Option<(ID3D11ShaderResourceView, u32, u32, i32, i32)>,
+    /// Dónde va dibujado (en píxeles de la pantalla capturada); None si no se ve.
+    rect: Option<[f32; 4]>,
+}
+
+impl Cursor {
+    /// Lee el cursor y devuelve si cambió de lugar o de forma.
+    fn refresh(&mut self, gpu: &Gpu, show: bool, origin: (i32, i32), size: (u32, u32)) -> bool {
+        let before = (self.handle, self.rect);
+        self.rect = if show { self.locate(gpu, origin, size) } else { None };
+        before != (self.handle, self.rect)
+    }
+
+    fn locate(&mut self, gpu: &Gpu, origin: (i32, i32), size: (u32, u32)) -> Option<[f32; 4]> {
+        unsafe {
+            let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+            GetCursorInfo(&mut ci).ok()?;
+            if ci.flags.0 & CURSOR_SHOWING.0 == 0 || ci.hCursor.is_invalid() {
+                return None;
+            }
+            if ci.hCursor.0 as isize != self.handle {
+                self.handle = ci.hCursor.0 as isize;
+                self.shape = cursor_shape(gpu, HICON(ci.hCursor.0)).ok();
+            }
+            let (_, w, h, hx, hy) = self.shape.as_ref()?;
+            let x = (ci.ptScreenPos.x - origin.0 - hx) as f32;
+            let y = (ci.ptScreenPos.y - origin.1 - hy) as f32;
+            let r = [x, y, x + *w as f32, y + *h as f32];
+            // En otra pantalla no se ve (y moverlo ahí no cuenta como cambio).
+            (r[2] > 0.0 && r[3] > 0.0 && r[0] < size.0 as f32 && r[1] < size.1 as f32).then_some(r)
+        }
+    }
+}
+
+unsafe fn bitmap_bgra(hdc: HDC, bmp: HBITMAP) -> Option<(Vec<u8>, u32, u32)> {
+    let mut bm = BITMAP::default();
+    if GetObjectW(bmp, std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _)) == 0 {
+        return None;
+    }
+    let (w, h) = (bm.bmWidth as u32, bm.bmHeight as u32);
+    let mut bi = BITMAPINFO::default();
+    bi.bmiHeader = BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: w as i32,
+        biHeight: -(h as i32),
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        ..Default::default()
+    };
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let lines = GetDIBits(hdc, bmp, 0, h, Some(px.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+    (lines > 0).then_some((px, w, h))
+}
+
+/// Convierte un cursor de Windows a textura BGRA con alfa. Las partes que invierten
+/// la pantalla (como el cursor de texto) se aproximan con negro opaco.
+unsafe fn cursor_shape(gpu: &Gpu, icon: HICON) -> Result<(ID3D11ShaderResourceView, u32, u32, i32, i32)> {
+    let mut ii = ICONINFO::default();
+    GetIconInfo(icon, &mut ii)?;
+    let hdc = GetDC(None);
+    let color = if ii.hbmColor.is_invalid() { None } else { bitmap_bgra(hdc, ii.hbmColor) };
+    let mask = bitmap_bgra(hdc, ii.hbmMask);
+    ReleaseDC(None, hdc);
+    if !ii.hbmColor.is_invalid() {
+        let _ = DeleteObject(ii.hbmColor);
+    }
+    let _ = DeleteObject(ii.hbmMask);
+    let (mask, mw, mh) = mask.context("cursor sin máscara")?;
+
+    let (out, w, h) = match color {
+        Some((mut px, w, h)) => {
+            let has_alpha = px.chunks(4).any(|p| p[3] != 0);
+            if !has_alpha {
+                for (i, p) in px.chunks_mut(4).enumerate() {
+                    let transparent = mask.get(i * 4).is_some_and(|m| *m != 0);
+                    p[3] = if transparent { 0 } else { 255 };
+                }
+            }
+            (px, w, h)
+        }
+        None => {
+            let h = mh / 2;
+            let mut px = vec![0u8; (mw * h * 4) as usize];
+            for i in 0..(mw * h) as usize {
+                let and = mask[i * 4] != 0;
+                let xor = mask[(i + (mw * h) as usize) * 4] != 0;
+                let p = match (and, xor) {
+                    (false, false) => [0, 0, 0, 255],
+                    (false, true) => [255, 255, 255, 255],
+                    (true, false) => [0, 0, 0, 0],
+                    (true, true) => [0, 0, 0, 255],
+                };
+                px[i * 4..i * 4 + 4].copy_from_slice(&p);
+            }
+            (px, mw, h)
+        }
+    };
+    // Con el alfa premultiplicado el borde queda limpio aunque el puntero se dibuje achicado.
+    let mut out = out;
+    for p in out.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        for c in &mut p[..3] {
+            *c = (*c as u32 * a / 255) as u8;
+        }
+    }
+    let tex = gfx::texture(&gpu.device, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, Some((&out, w * 4)))?;
+    Ok((gfx::srv(&gpu.device, &tex)?, w, h, ii.xHotspot as i32, ii.yHotspot as i32))
+}
+
+fn find_output(gpu: &Gpu, index: u32) -> Result<IDXGIOutput> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        let mut n = 0u32;
+        let mut a = 0;
+        while let Ok(adapter) = factory.EnumAdapters1(a) {
+            let desc = adapter.GetDesc1()?;
+            let luid = ((desc.AdapterLuid.HighPart as i64) << 32) | desc.AdapterLuid.LowPart as i64;
+            let mut o = 0;
+            while let Ok(output) = adapter.EnumOutputs(o) {
+                if n == index {
+                    if luid != gpu.luid {
+                        bail!("la pantalla {} está conectada a otra placa de video", index + 1);
+                    }
+                    return Ok(output);
+                }
+                n += 1;
+                o += 1;
+            }
+            a += 1;
+        }
+        bail!("no existe la pantalla {}", index + 1)
+    }
+}
+
+fn duplicate(gpu: &Gpu, output: &IDXGIOutput) -> Result<(IDXGIOutputDuplication, u32, u32)> {
+    unsafe {
+        // DuplicateOutput1 entrega BGRA aunque el monitor esté en HDR.
+        let modern = output.cast::<IDXGIOutput5>().and_then(|o5| o5.DuplicateOutput1(&gpu.device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]));
+        let dupl = match modern {
+            Ok(d) => d,
+            Err(_) => output.cast::<IDXGIOutput1>()?.DuplicateOutput(&gpu.device)?,
+        };
+        let d = dupl.GetDesc();
+        Ok((dupl, d.ModeDesc.Width, d.ModeDesc.Height))
+    }
+}
+
+pub struct MonitorSource {
+    output: IDXGIOutput,
+    dupl: Option<IDXGIOutputDuplication>,
+    desktop: Target,
+    origin: (i32, i32),
+    cursor: Cursor,
+    retry_at: std::time::Instant,
+    /// Todavía no llegó ninguna imagen desde que se empezó a duplicar.
+    fresh: bool,
+}
+
+impl MonitorSource {
+    fn new(gpu: &Gpu, index: u32) -> Result<Self> {
+        let output = find_output(gpu, index)?;
+        let (dupl, w, h) = duplicate(gpu, &output).context("no se pudo capturar la pantalla")?;
+        let origin = unsafe { output.GetDesc().map(|d| (d.DesktopCoordinates.left, d.DesktopCoordinates.top)).unwrap_or((0, 0)) };
+        log::info!("pantalla {}: {w}x{h}", index + 1);
+        Ok(Self {
+            desktop: Target::new(gpu, w, h, false)?,
+            output,
+            dupl: Some(dupl),
+            origin,
+            cursor: Cursor::default(),
+            retry_at: std::time::Instant::now(),
+            fresh: true,
+        })
+    }
+}
+
+impl VideoSource for MonitorSource {
+    fn update(&mut self, gpu: &Gpu, cursor: bool) -> Result<bool> {
+        if self.dupl.is_none() {
+            // Cambio de resolución, pantalla de UAC, bloqueo, etc.: se vuelve a duplicar.
+            if std::time::Instant::now() < self.retry_at {
+                return Ok(false);
+            }
+            self.retry_at = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            let (d, w, h) = duplicate(gpu, &self.output)?;
+            if (w, h) != (self.desktop.w, self.desktop.h) {
+                self.desktop = Target::new(gpu, w, h, false)?;
+            }
+            self.dupl = Some(d);
+            self.fresh = true;
+        }
+        let dupl = self.dupl.as_ref().unwrap();
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut res: Option<IDXGIResource> = None;
+        let mut changed = false;
+        // Sin espera: AcquireNextFrame con timeout retiene el lock del dispositivo y frena al encoder.
+        // Solo al empezar (o al volver de un descanso) se espera un instante la primera imagen, para no
+        // mostrar la que quedó de antes.
+        let wait = if self.fresh { 30 } else { 0 };
+        match unsafe { dupl.AcquireNextFrame(wait, &mut info, &mut res) } {
+            Ok(()) => {
+                if let Some(res) = res {
+                    // LastPresentTime en 0: solo se movió el mouse, la imagen es la misma.
+                    // El primer cuadro trae la imagen actual aunque la pantalla esté quieta:
+                    // sin esto, un escritorio sin movimiento se ve negro hasta que algo cambie.
+                    if info.LastPresentTime != 0 || self.fresh {
+                        let t: ID3D11Texture2D = res.cast()?;
+                        unsafe { gpu.context.CopyResource(&self.desktop.tex, &t) };
+                        self.fresh = false;
+                        changed = true;
+                    }
+                }
+                let _ = unsafe { dupl.ReleaseFrame() };
+            }
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
+            Err(e) => {
+                log::warn!("captura de pantalla interrumpida ({}), reintentando", e.message());
+                self.dupl = None;
+            }
+        }
+        changed |= self.cursor.refresh(gpu, cursor, self.origin, (self.desktop.w, self.desktop.h));
+        Ok(changed)
+    }
+
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        Some((&self.desktop.srv, self.desktop.w, self.desktop.h))
+    }
+
+    fn overlay(&self) -> Option<(&ID3D11ShaderResourceView, [f32; 4])> {
+        let rect = self.cursor.rect?;
+        self.cursor.shape.as_ref().map(|s| (&s.0, rect))
+    }
+
+    fn rest(&mut self) -> bool {
+        if self.dupl.take().is_some() {
+            self.retry_at = std::time::Instant::now();
+        }
+        true
+    }
+}
+
+// ---------- Ventanas ----------
+
+#[derive(Clone, Debug)]
+pub struct WindowInfo {
+    pub hwnd: isize,
+    pub title: String,
+    pub exe: String,
+    pub pid: u32,
+}
+
+pub fn exe_of_pid(pid: u32) -> Option<String> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.rsplit('\\').next().map(str::to_string)
+    }
+}
+
+unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+    let out = &mut *(lp.0 as *mut Vec<WindowInfo>);
+    if !IsWindowVisible(hwnd).as_bool() || !GetWindow(hwnd, GW_OWNER).unwrap_or_default().is_invalid() {
+        return true.into();
+    }
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if ex & WS_EX_TOOLWINDOW.0 != 0 {
+        return true.into();
+    }
+    let mut cloaked = 0u32;
+    let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+    if cloaked != 0 {
+        return true.into();
+    }
+    let len = GetWindowTextLengthW(hwnd);
+    if len == 0 {
+        return true.into();
+    }
+    let mut buf = vec![0u16; len as usize + 1];
+    let n = GetWindowTextW(hwnd, &mut buf);
+    let title = String::from_utf16_lossy(&buf[..n as usize]);
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == GetCurrentProcessId() {
+        return true.into();
+    }
+    let exe = exe_of_pid(pid).unwrap_or_default();
+    if exe.eq_ignore_ascii_case("explorer.exe") && title == "Program Manager" {
+        return true.into();
+    }
+    out.push(WindowInfo { hwnd: hwnd.0 as isize, title, exe, pid });
+    true.into()
+}
+
+/// Ventanas de aplicaciones que se pueden capturar.
+pub fn list_windows() -> Vec<WindowInfo> {
+    let mut out: Vec<WindowInfo> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+fn find_window(exe: &str, title: &str) -> Option<HWND> {
+    let list = list_windows();
+    list.iter()
+        .find(|w| w.exe.eq_ignore_ascii_case(exe) && w.title == title)
+        .or_else(|| list.iter().find(|w| w.exe.eq_ignore_ascii_case(exe)))
+        .map(|w| HWND(w.hwnd as *mut _))
+}
+
+struct Wgc {
+    hwnd: HWND,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    device: IDirect3DDevice,
+    pool_size: SizeInt32,
+}
+
+pub struct WindowSource {
+    exe: String,
+    title: String,
+    cursor: bool,
+    wgc: Option<Wgc>,
+    target: Option<Target>,
+    retry_at: std::time::Instant,
+}
+
+impl WindowSource {
+    fn new(gpu: &Gpu, exe: &str, title: &str, cursor: bool) -> Result<Self> {
+        let mut s = Self {
+            exe: exe.into(),
+            title: title.into(),
+            cursor,
+            wgc: None,
+            target: None,
+            retry_at: std::time::Instant::now(),
+        };
+        s.connect(gpu)?;
+        Ok(s)
+    }
+
+    fn connect(&mut self, gpu: &Gpu) -> Result<()> {
+        let hwnd = find_window(&self.exe, &self.title).with_context(|| format!("la ventana de {} no está abierta", self.exe))?;
+        unsafe {
+            let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+            let item: GraphicsCaptureItem = interop.CreateForWindow(hwnd)?;
+            let dxgi: IDXGIDevice = gpu.device.cast()?;
+            let device: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
+            let size = item.Size()?;
+            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
+            let session = pool.CreateCaptureSession(&item)?;
+            let _ = session.SetIsCursorCaptureEnabled(self.cursor);
+            // Windows 11: sin el borde amarillo alrededor de la ventana capturada.
+            let _ = session.SetIsBorderRequired(false);
+            session.StartCapture()?;
+            log::info!("capturando la ventana de {} ({}x{})", self.exe, size.Width, size.Height);
+            self.wgc = Some(Wgc { hwnd, pool, session, device, pool_size: size });
+        }
+        Ok(())
+    }
+}
+
+impl Drop for WindowSource {
+    fn drop(&mut self) {
+        if let Some(w) = self.wgc.take() {
+            let _ = w.session.Close();
+            let _ = w.pool.Close();
+        }
+    }
+}
+
+impl VideoSource for WindowSource {
+    fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        if let Some(w) = &self.wgc {
+            if !unsafe { IsWindow(w.hwnd) }.as_bool() {
+                log::info!("se cerró la ventana de {}", self.exe);
+                if let Some(w) = self.wgc.take() {
+                    let _ = w.session.Close();
+                    let _ = w.pool.Close();
+                }
+            }
+        }
+        if self.wgc.is_none() {
+            if std::time::Instant::now() < self.retry_at {
+                return Ok(false);
+            }
+            self.retry_at = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            if self.connect(gpu).is_err() {
+                return Ok(false);
+            }
+        }
+        let w = self.wgc.as_mut().unwrap();
+        let mut latest = None;
+        while let Ok(f) = w.pool.TryGetNextFrame() {
+            latest = Some(f);
+        }
+        let Some(frame) = latest else { return Ok(false) };
+        let size = frame.ContentSize()?;
+        let (cw, ch) = (size.Width.max(1) as u32, size.Height.max(1) as u32);
+        unsafe {
+            let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+            let tex: ID3D11Texture2D = access.GetInterface()?;
+            if self.target.as_ref().map(|t| (t.w, t.h)) != Some((cw, ch)) {
+                self.target = Some(Target::new(gpu, cw, ch, false)?);
+            }
+            let t = self.target.as_ref().unwrap();
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            tex.GetDesc(&mut desc);
+            let b = D3D11_BOX { left: 0, top: 0, front: 0, right: cw.min(desc.Width), bottom: ch.min(desc.Height), back: 1 };
+            gpu.context.CopySubresourceRegion(&t.tex, 0, 0, 0, 0, &tex, 0, Some(&b));
+        }
+        let _ = frame.Close();
+        // La ventana cambió de tamaño: el pool se rehace con el tamaño nuevo.
+        if size.Width != w.pool_size.Width || size.Height != w.pool_size.Height {
+            w.pool.Recreate(&w.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
+            w.pool_size = size;
+        }
+        Ok(true)
+    }
+
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        self.target.as_ref().map(|t| (&t.srv, t.w, t.h))
+    }
+
+    fn rest(&mut self) -> bool {
+        if let Some(w) = self.wgc.take() {
+            let _ = w.session.Close();
+            let _ = w.pool.Close();
+            self.retry_at = std::time::Instant::now();
+        }
+        true
+    }
+}
+
+// ---------- Cámaras ----------
+
+#[derive(Clone, Debug)]
+pub struct CameraInfo {
+    pub name: String,
+    pub link: String,
+}
+
+unsafe fn attr_string(a: &IMFActivate, key: &windows::core::GUID) -> String {
+    let mut p = PWSTR::null();
+    let mut len = 0u32;
+    if a.GetAllocatedString(key, &mut p, &mut len).is_err() || p.is_null() {
+        return String::new();
+    }
+    let s = p.to_string().unwrap_or_default();
+    CoTaskMemFree(Some(p.0 as *const _));
+    s
+}
+
+unsafe fn enum_cameras() -> Result<Vec<(CameraInfo, IMFActivate)>> {
+    let mut attrs = None;
+    MFCreateAttributes(&mut attrs, 1)?;
+    let attrs = attrs.context("sin atributos")?;
+    attrs.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)?;
+    let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut count = 0u32;
+    MFEnumDeviceSources(&attrs, &mut list, &mut count)?;
+    let mut out = Vec::new();
+    if !list.is_null() {
+        for item in std::slice::from_raw_parts_mut(list, count as usize) {
+            if let Some(a) = item.take() {
+                let info = CameraInfo {
+                    name: attr_string(&a, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME),
+                    link: attr_string(&a, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK),
+                };
+                out.push((info, a));
+            }
+        }
+        CoTaskMemFree(Some(list as *const _));
+    }
+    Ok(out)
+}
+
+pub fn list_cameras() -> Vec<CameraInfo> {
+    unsafe { enum_cameras().map(|v| v.into_iter().map(|(i, _)| i).collect()).unwrap_or_default() }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum CamFormat {
+    Rgb32,
+    Nv12,
+    Yuy2,
+}
+
+struct CamFrame {
+    data: Vec<u8>,
+    w: u32,
+    h: u32,
+    format: CamFormat,
+    seq: u64,
+}
+
+pub struct CameraSource {
+    stop: Arc<AtomicBool>,
+    frame: Arc<Mutex<Option<CamFrame>>>,
+    /// Búfer devuelto por la interfaz para reusarlo (sin reservar memoria en cada cuadro).
+    spare: Arc<Mutex<Vec<u8>>>,
+    thread: Option<JoinHandle<()>>,
+    target: Option<(Target, ID3D11RenderTargetView)>,
+    planes: Vec<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
+    planes_key: (u32, u32, Option<CamFormat>),
+    conv: Option<YuvConv>,
+    seq: u64,
+}
+
+const STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+
+/// Convierte YUV de la cámara a BGRA en la GPU (la CPU solo copia los bytes crudos).
+struct YuvConv {
+    vs: ID3D11VertexShader,
+    nv12: ID3D11PixelShader,
+    yuy2: ID3D11PixelShader,
+}
+
+impl YuvConv {
+    fn new(device: &ID3D11Device) -> Result<Self> {
+        Ok(Self {
+            vs: gfx::vertex_shader(device, gfx::YUV_VS)?,
+            nv12: gfx::pixel_shader(device, gfx::YUV_NV12)?,
+            yuy2: gfx::pixel_shader(device, gfx::YUV_YUY2)?,
+        })
+    }
+}
+
+fn subtype_format(g: &windows::core::GUID) -> Option<CamFormat> {
+    if *g == MFVideoFormat_NV12 {
+        Some(CamFormat::Nv12)
+    } else if *g == MFVideoFormat_YUY2 {
+        Some(CamFormat::Yuy2)
+    } else if *g == MFVideoFormat_RGB32 {
+        Some(CamFormat::Rgb32)
+    } else {
+        None
+    }
+}
+
+unsafe fn open_reader(link: &str, name: &str) -> Result<(IMFSourceReader, IMFMediaSource, u32, u32, CamFormat)> {
+    let cams = enum_cameras()?;
+    let (_, act) = cams
+        .iter()
+        .find(|(i, _)| i.link == link)
+        .or_else(|| cams.iter().find(|(i, _)| i.name == name))
+        .with_context(|| format!("la cámara «{name}» no está conectada"))?;
+    let source: IMFMediaSource = act.ActivateObject()?;
+    let mut attrs = None;
+    MFCreateAttributes(&mut attrs, 1)?;
+    let attrs = attrs.context("sin atributos")?;
+    attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+    let reader = MFCreateSourceReaderFromMediaSource(&source, &attrs)?;
+
+    // Formato nativo: 720p a 30 fps o más si existe, si no el más grande hasta 1080p.
+    // A igual tamaño se prefiere sin comprimir (NV12/YUY2): no hay que decodificar MJPEG.
+    let mut best: Option<(i64, IMFMediaType, Option<CamFormat>)> = None;
+    let mut i = 0;
+    while let Ok(t) = reader.GetNativeMediaType(STREAM, i) {
+        i += 1;
+        let size = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
+        let (w, h) = ((size >> 32) as i64, (size & 0xffff_ffff) as i64);
+        let rate = t.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0);
+        let fps = if rate & 0xffff_ffff == 0 { 0.0 } else { (rate >> 32) as f64 / (rate & 0xffff_ffff) as f64 };
+        if w == 0 || h > 1080 || fps < 24.0 {
+            continue;
+        }
+        let fmt = t.GetGUID(&MF_MT_SUBTYPE).ok().and_then(|g| subtype_format(&g));
+        let mut score = w * h + (fps.min(30.0) as i64) * 10_000_000;
+        if h == 720 {
+            score += 100_000_000;
+        }
+        if matches!(fmt, Some(CamFormat::Nv12 | CamFormat::Yuy2)) {
+            score += 1;
+        }
+        if best.as_ref().map_or(true, |(s, _, _)| score > *s) {
+            best = Some((score, t, fmt));
+        }
+    }
+    let mut want = CamFormat::Nv12;
+    if let Some((_, t, fmt)) = &best {
+        reader.SetCurrentMediaType(STREAM, None, t)?;
+        want = fmt.unwrap_or(CamFormat::Nv12);
+    }
+    let set = |f: CamFormat| -> windows::core::Result<()> {
+        let out = MFCreateMediaType()?;
+        out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        let g = match f {
+            CamFormat::Nv12 => MFVideoFormat_NV12,
+            CamFormat::Yuy2 => MFVideoFormat_YUY2,
+            CamFormat::Rgb32 => MFVideoFormat_RGB32,
+        };
+        out.SetGUID(&MF_MT_SUBTYPE, &g)?;
+        reader.SetCurrentMediaType(STREAM, None, &out)
+    };
+    let format = [want, CamFormat::Nv12, CamFormat::Rgb32]
+        .into_iter()
+        .find(|f| set(*f).is_ok())
+        .context("la cámara no entrega un formato compatible")?;
+    let cur = reader.GetCurrentMediaType(STREAM)?;
+    let size = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
+    Ok((reader, source, (size >> 32) as u32, (size & 0xffff_ffff) as u32, format))
+}
+
+/// Copia las filas de un cuadro a un búfer compacto (sin el relleno de cada fila).
+unsafe fn copy_frame(buf: &IMFMediaBuffer, w: u32, h: u32, format: CamFormat, out: &mut Vec<u8>) -> bool {
+    let row = match format {
+        CamFormat::Nv12 => w as usize,
+        CamFormat::Yuy2 => w as usize * 2,
+        CamFormat::Rgb32 => w as usize * 4,
+    };
+    let rows = if format == CamFormat::Nv12 { h as usize + h as usize / 2 } else { h as usize };
+    out.resize(row * rows, 0);
+    let (mut base, mut pitch, mut locked2d) = (std::ptr::null_mut::<u8>(), row as isize, None);
+    if let Ok(b2) = buf.cast::<IMF2DBuffer>() {
+        let mut p = 0i32;
+        if b2.Lock2D(&mut base, &mut p).is_ok() {
+            pitch = p as isize;
+            locked2d = Some(b2);
+        }
+    }
+    let mut len = 0u32;
+    if locked2d.is_none() {
+        if buf.Lock(&mut base, None, Some(&mut len)).is_err() {
+            return false;
+        }
+        if (len as usize) < row * rows {
+            let _ = buf.Unlock();
+            return false;
+        }
+    }
+    // RGB32 de Media Foundation viene de abajo hacia arriba cuando el paso es positivo en el búfer lineal.
+    for y in 0..rows {
+        std::ptr::copy_nonoverlapping(base.offset(y as isize * pitch), out[y * row..].as_mut_ptr(), row);
+    }
+    match locked2d {
+        Some(b2) => {
+            let _ = b2.Unlock2D();
+        }
+        None => {
+            let _ = buf.Unlock();
+        }
+    }
+    true
+}
+
+impl CameraSource {
+    fn new(_gpu: &Gpu, link: &str, name: &str) -> Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let frame: Arc<Mutex<Option<CamFrame>>> = Arc::new(Mutex::new(None));
+        let spare = Arc::new(Mutex::new(Vec::new()));
+        let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<()>>(1);
+        let thread = {
+            let (stop, frame, spare, link, name) = (stop.clone(), frame.clone(), spare.clone(), link.to_string(), name.to_string());
+            std::thread::Builder::new().name("camara".into()).spawn(move || unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let (reader, source, w, h, format) = match open_reader(&link, &name) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                log::info!("cámara «{name}»: {w}x{h} {format:?}");
+                let _ = ready_tx.send(Ok(()));
+                let mut seq = 0u64;
+                while !stop.load(Ordering::Relaxed) {
+                    let mut flags = 0u32;
+                    let mut sample = None;
+                    if let Err(e) = reader.ReadSample(STREAM, 0, None, Some(&mut flags), None, Some(&mut sample)) {
+                        log::warn!("cámara «{name}»: {}", e.message());
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        continue;
+                    }
+                    if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 || flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+                        log::warn!("la cámara «{name}» dejó de enviar imagen");
+                        break;
+                    }
+                    let Some(sample) = sample else { continue };
+                    let Ok(buf) = sample.ConvertToContiguousBuffer() else { continue };
+                    let mut data = std::mem::take(&mut *spare.lock().unwrap());
+                    if !copy_frame(&buf, w, h, format, &mut data) {
+                        continue;
+                    }
+                    seq += 1;
+                    let old = frame.lock().unwrap().replace(CamFrame { data, w, h, format, seq });
+                    if let Some(old) = old {
+                        *spare.lock().unwrap() = old.data;
+                    }
+                }
+                let _ = source.Shutdown();
+            })?
+        };
+        match ready_rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => bail!("la cámara «{name}» no respondió"),
+        }
+        Ok(Self { stop, frame, spare, thread: Some(thread), target: None, planes: Vec::new(), planes_key: (0, 0, None), conv: None, seq: 0 })
+    }
+}
+
+impl Drop for CameraSource {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl VideoSource for CameraSource {
+    fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        let Some(f) = self.frame.lock().unwrap().take() else { return Ok(false) };
+        if f.seq == self.seq {
+            return Ok(false);
+        }
+        self.seq = f.seq;
+        let (w, h) = (f.w, f.h);
+        if self.target.as_ref().map(|t| (t.0.w, t.0.h)) != Some((w, h)) {
+            let t = Target::new(gpu, w, h, true)?;
+            let rtv = gfx::rtv(&gpu.device, &t.tex)?;
+            self.target = Some((t, rtv));
+        }
+        let dev = &gpu.device;
+        let ctx = &gpu.context;
+        if self.planes_key != (w, h, Some(f.format)) {
+            let srv = |fmt, pw, ph| -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView)> {
+                let tex = gfx::texture(dev, pw, ph, fmt, D3D11_BIND_SHADER_RESOURCE, None)?;
+                Ok((tex.clone(), gfx::srv(dev, &tex)?))
+            };
+            self.planes = match f.format {
+                CamFormat::Nv12 => vec![srv(DXGI_FORMAT_R8_UNORM, w, h)?, srv(DXGI_FORMAT_R8G8_UNORM, w / 2, h / 2)?],
+                CamFormat::Yuy2 => vec![srv(DXGI_FORMAT_R8G8B8A8_UNORM, w / 2, h)?],
+                CamFormat::Rgb32 => Vec::new(),
+            };
+            self.planes_key = (w, h, Some(f.format));
+        }
+        let (target, rtv) = self.target.as_ref().unwrap();
+        unsafe {
+            match f.format {
+                CamFormat::Rgb32 => ctx.UpdateSubresource(&target.tex, 0, None, f.data.as_ptr() as *const _, w * 4, 0),
+                CamFormat::Nv12 | CamFormat::Yuy2 => {
+                    if self.conv.is_none() {
+                        self.conv = Some(YuvConv::new(dev)?);
+                    }
+                    let conv = self.conv.as_ref().unwrap();
+                    let ps = if f.format == CamFormat::Nv12 {
+                        let ysize = (w * h) as usize;
+                        ctx.UpdateSubresource(&self.planes[0].0, 0, None, f.data.as_ptr() as *const _, w, 0);
+                        ctx.UpdateSubresource(&self.planes[1].0, 0, None, f.data[ysize..].as_ptr() as *const _, w, 0);
+                        &conv.nv12
+                    } else {
+                        ctx.UpdateSubresource(&self.planes[0].0, 0, None, f.data.as_ptr() as *const _, w * 2, 0);
+                        &conv.yuy2
+                    };
+                    let views: Vec<Option<ID3D11ShaderResourceView>> = self.planes.iter().map(|p| Some(p.1.clone())).collect();
+                    let _lock = gfx::GpuLock::new(dev);
+                    ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+                    ctx.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: w as f32, Height: h as f32, MinDepth: 0.0, MaxDepth: 1.0 }]));
+                    ctx.IASetInputLayout(None);
+                    ctx.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    ctx.VSSetShader(&conv.vs, None);
+                    ctx.PSSetShader(ps, None);
+                    ctx.PSSetShaderResources(0, Some(&views));
+                    ctx.OMSetBlendState(None, None, 0xffff_ffff);
+                    ctx.RSSetState(None);
+                    ctx.Draw(3, 0);
+                    ctx.PSSetShaderResources(0, Some(&[None, None]));
+                    ctx.OMSetRenderTargets(None, None);
+                }
+            }
+        }
+        // El búfer vuelve al hilo de la cámara para el próximo cuadro.
+        *self.spare.lock().unwrap() = f.data;
+        Ok(true)
+    }
+
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        self.target.as_ref().map(|t| (&t.0.srv, t.0.w, t.0.h))
+    }
+}
+
+// ---------- Imagen y color ----------
+
+pub struct StaticSource {
+    target: Target,
+    opaque: bool,
+}
+
+impl StaticSource {
+    fn image(gpu: &Gpu, path: &str) -> Result<Self> {
+        unsafe {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+            let dec = wic
+                .CreateDecoderFromFilename(PCWSTR(p.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
+                .with_context(|| format!("no se pudo abrir la imagen {path}"))?;
+            let frame = dec.GetFrame(0)?;
+            let conv = wic.CreateFormatConverter()?;
+            conv.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            let (mut w, mut h) = (0u32, 0u32);
+            conv.GetSize(&mut w, &mut h)?;
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            conv.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+            let tex = gfx::texture(&gpu.device, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, Some((&px, w * 4)))?;
+            Ok(Self { target: Target { srv: gfx::srv(&gpu.device, &tex)?, tex, w, h }, opaque: false })
+        }
+    }
+
+    fn color(gpu: &Gpu, rgba: [u8; 4]) -> Result<Self> {
+        let px = [rgba[2], rgba[1], rgba[0], rgba[3]];
+        let tex = gfx::texture(&gpu.device, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, Some((&px, 4)))?;
+        Ok(Self { target: Target { srv: gfx::srv(&gpu.device, &tex)?, tex, w: 1, h: 1 }, opaque: rgba[3] == 255 })
+    }
+}
+
+impl VideoSource for StaticSource {
+    fn update(&mut self, _gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        Some((&self.target.srv, self.target.w, self.target.h))
+    }
+
+    fn opaque(&self) -> bool {
+        self.opaque
+    }
+}

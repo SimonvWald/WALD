@@ -1,0 +1,15 @@
+{
+  "nombre": "Medianoche",
+  "autor": "WALD (ejemplo)",
+  "vidrio": false,
+  "colores": {
+    "fondo": "#070b16",
+    "panel": "#0d1324",
+    "control": "#18213a",
+    "hover": "#22304f",
+    "acento": "#ffd166",
+    "texto": "#e8ecf6",
+    "suave": "#8791a8",
+    "en_vivo": "#ef476f"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "nombre": "Estilo Minecraft",
+  "autor": "WALD",
+  "vidrio": false,
+  "opacidad": 1.0,
+  "colores": {
+    "fondo": "#1e1610",
+    "panel": "#3b2b1d",
+    "control": "#6f6f6f",
+    "hover": "#6c7bb4",
+    "acento": "#7cbd4a",
+    "texto": "#ffffff",
+    "suave": "#a8a8a8",
+    "en_vivo": "#ff5555"
+  },
+  "letra": "Monocraft.ttf",
+  "tamano_letra": 0.82,
+  "esquinas": 0.0
+}

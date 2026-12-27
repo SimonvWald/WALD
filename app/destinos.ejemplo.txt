@@ -1,0 +1,9 @@
+# Copiá este archivo como destinos.txt y poné tus claves de stream.
+# Una URL por línea. Las líneas que empiezan con # se ignoran.
+# No compartas destinos.txt: tiene tus claves.
+
+# Twitch (servidor más cercano: https://help.twitch.tv/s/twitch-ingest-recommendation)
+# rtmp://live.twitch.tv/app/TU_CLAVE_DE_TWITCH
+
+# YouTube
+# rtmp://a.rtmp.youtube.com/live2/TU_CLAVE_DE_YOUTUBE

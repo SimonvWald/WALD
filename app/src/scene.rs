@@ -1,0 +1,640 @@
+//! Escenas, carpetas y fuentes. Se guardan en `vivo-escenas.json`, al lado del ejecutable.
+//!
+//! Las posiciones están en píxeles del lienzo base (1920x1080); la salida se escala aparte.
+
+use crate::i18n::tr;
+use crate::config;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub const BASE_W: u32 = 1920;
+pub const BASE_H: u32 = 1080;
+/// Lienzo vertical (TikTok, Reels, Shorts).
+pub const VBASE_W: u32 = 1080;
+pub const VBASE_H: u32 = 1920;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn new_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "tipo")]
+pub enum Source {
+    #[serde(rename = "pantalla")]
+    Monitor { index: u32 },
+    /// Ventana de una aplicación. Se vuelve a encontrar por ejecutable y título.
+    #[serde(rename = "ventana")]
+    Window { exe: String, title: String, cursor: bool },
+    #[serde(rename = "camara")]
+    Camera { name: String, link: String },
+    #[serde(rename = "imagen")]
+    Image { path: String },
+    #[serde(rename = "color")]
+    Color { rgba: [u8; 4] },
+    /// Tarjeta de alertas de Kick (seguidores, subs, regalos…).
+    #[serde(rename = "alertas")]
+    Alerts {
+        #[serde(default, rename = "estilo")]
+        style: AlertStyle,
+    },
+    /// Página web con fondo transparente (alertas de Streamlabs, StreamElements, Botrix…).
+    #[serde(rename = "navegador")]
+    Browser { url: String, width: u32, height: u32 },
+    /// Texto, cartel, cuenta regresiva o contador.
+    #[serde(rename = "texto")]
+    Text {
+        #[serde(default, rename = "estilo")]
+        style: TextStyle,
+    },
+    /// Video de un archivo (mp4, mov, webm…), sin sonido.
+    #[serde(rename = "video")]
+    Video {
+        path: String,
+        #[serde(default = "yes", rename = "repetir")]
+        looped: bool,
+    },
+}
+
+/// Cómo se ve una fuente de texto. Todo tiene valor por defecto.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextStyle {
+    #[serde(default, rename = "texto")]
+    pub text: String,
+    /// Alto de la letra en píxeles del lienzo.
+    #[serde(default = "text_size", rename = "tamano")]
+    pub size: u32,
+    #[serde(default = "text_color", rename = "color")]
+    pub color: [u8; 4],
+    /// Color del cartel de fondo; alfa 0 = sin cartel.
+    #[serde(default, rename = "fondo")]
+    pub bg: [u8; 4],
+    #[serde(default = "yes", rename = "negrita")]
+    pub bold: bool,
+    #[serde(default, rename = "cursiva")]
+    pub italic: bool,
+    /// Borde negro alrededor de las letras (se lee arriba de cualquier imagen).
+    #[serde(default = "yes", rename = "contorno")]
+    pub outline: bool,
+    /// Tipo de letra; vacío = Segoe UI.
+    #[serde(default, rename = "letra")]
+    pub font: String,
+    /// 0 = texto, 1 = cuenta regresiva, 2 = contador.
+    #[serde(default, rename = "modo")]
+    pub mode: u8,
+    /// Duración de la cuenta regresiva.
+    #[serde(default = "five_min", rename = "segundos")]
+    pub secs: u32,
+    /// Qué dice cuando la cuenta llega a cero (vacío = 00:00).
+    #[serde(default, rename = "al_terminar")]
+    pub done_text: String,
+    /// Número del contador.
+    #[serde(default, rename = "cuenta")]
+    pub count: i64,
+}
+
+/// Si un texto no mostraría nada.
+pub fn text_is_empty(st: &TextStyle) -> bool {
+    st.mode == 0 && st.text.trim().is_empty()
+}
+
+fn text_size() -> u32 {
+    72
+}
+fn text_color() -> [u8; 4] {
+    [255, 255, 255, 255]
+}
+fn five_min() -> u32 {
+    300
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            size: text_size(),
+            color: text_color(),
+            bg: [0, 0, 0, 0],
+            bold: true,
+            italic: false,
+            outline: true,
+            font: String::new(),
+            mode: 0,
+            secs: five_min(),
+            done_text: String::new(),
+            count: 0,
+        }
+    }
+}
+
+impl Source {
+    /// Clave para compartir una misma captura entre varios elementos y escenas.
+    pub fn key(&self) -> String {
+        match self {
+            Source::Monitor { index } => format!("pantalla:{index}"),
+            Source::Window { exe, title, cursor } => format!("ventana:{exe}:{title}:{cursor}"),
+            Source::Camera { link, .. } => format!("camara:{link}"),
+            Source::Image { path } => format!("imagen:{path}"),
+            Source::Color { rgba } => format!("color:{rgba:?}"),
+            Source::Alerts { style } => format!("alertas:{}", serde_json::to_string(style).unwrap_or_default()),
+            Source::Browser { url, width, height } => format!("navegador:{url}:{width}x{height}"),
+            Source::Text { style } => format!("texto:{}", serde_json::to_string(style).unwrap_or_default()),
+            Source::Video { path, looped } => format!("video:{path}:{looped}"),
+        }
+    }
+
+    pub fn kind_label(&self) -> &'static str {
+        match self {
+            Source::Monitor { .. } => tr("Pantalla"),
+            Source::Window { .. } => tr("Ventana"),
+            Source::Camera { .. } => tr("Cámara"),
+            Source::Image { .. } => tr("Imagen"),
+            Source::Color { .. } => tr("Color"),
+            Source::Alerts { .. } => tr("Alertas de Kick"),
+            Source::Browser { .. } => tr("Navegador"),
+            Source::Text { style } => match style.mode {
+                1 => tr("Cuenta regresiva"),
+                2 => tr("Contador"),
+                _ if style.bg[3] > 0 => tr("Cartel"),
+                _ => tr("Texto"),
+            },
+            Source::Video { .. } => tr("Video"),
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Source::Monitor { .. } => "🖥",
+            Source::Window { .. } => "🗔",
+            Source::Camera { .. } => "📷",
+            Source::Image { .. } => "🖼",
+            Source::Color { .. } => "⬛",
+            Source::Alerts { .. } => "🔔",
+            Source::Browser { .. } => "🌐",
+            Source::Text { style } => match style.mode {
+                1 => "⏱",
+                2 => "#",
+                _ => "T",
+            },
+            Source::Video { .. } => "🎞",
+        }
+    }
+}
+
+/// Cómo se ven las alertas de Kick. Todo tiene valores por defecto, así que las escenas
+/// guardadas antes siguen andando igual.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlertStyle {
+    /// 0 = tarjeta, 1 = contorno (fondo transparente), 2 = solo texto.
+    #[serde(default, rename = "aspecto")]
+    pub look: u8,
+    /// Color de acento fijo; vacío = cada tipo de alerta con su color.
+    #[serde(default, rename = "acento")]
+    pub accent: Option<[u8; 3]>,
+    #[serde(default = "alert_bg", rename = "fondo")]
+    pub bg: [u8; 4],
+    #[serde(default = "alert_text", rename = "texto")]
+    pub text: [u8; 3],
+    /// Segundos en pantalla.
+    #[serde(default = "alert_secs", rename = "segundos")]
+    pub secs: f32,
+    #[serde(default = "yes", rename = "sonido")]
+    pub sound: bool,
+    /// Qué alertas se muestran: seguidor, sub, regalo, host, kicks, recompensa.
+    #[serde(default = "alert_events", rename = "eventos")]
+    pub events: [bool; 6],
+    /// Títulos propios (vacío = el de siempre).
+    #[serde(default, rename = "titulos")]
+    pub titles: [String; 6],
+    /// Música o sonido propio de cada tipo (mp3/wav); vacío = el «tic-tic» de WALD.
+    #[serde(default, rename = "sonidos")]
+    pub sounds: [String; 6],
+    /// GIF de cada tipo (sale arriba de la tarjeta); vacío = sin GIF.
+    #[serde(default, rename = "gifs")]
+    pub gifs: [String; 6],
+    /// Volumen del sonido, 0–100.
+    #[serde(default = "alert_volume", rename = "volumen")]
+    pub volume: u8,
+}
+
+impl AlertStyle {
+    /// Con algún GIF la fuente es más alta (lugar para el GIF arriba de la tarjeta).
+    pub fn has_gif(&self) -> bool {
+        self.gifs.iter().any(|g| !g.trim().is_empty())
+    }
+}
+
+fn alert_volume() -> u8 {
+    80
+}
+
+fn alert_bg() -> [u8; 4] {
+    [18, 20, 30, 238]
+}
+fn alert_text() -> [u8; 3] {
+    [255, 255, 255]
+}
+fn alert_secs() -> f32 {
+    5.0
+}
+fn alert_events() -> [bool; 6] {
+    [true; 6]
+}
+
+impl Default for AlertStyle {
+    fn default() -> Self {
+        Self {
+            look: 0,
+            accent: None,
+            bg: alert_bg(),
+            text: alert_text(),
+            secs: alert_secs(),
+            sound: true,
+            events: alert_events(),
+            titles: Default::default(),
+            sounds: Default::default(),
+            gifs: Default::default(),
+            volume: alert_volume(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Item {
+    pub id: u64,
+    pub name: String,
+    pub source: Source,
+    #[serde(default = "yes")]
+    pub visible: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub folder: Option<u64>,
+    /// x, y, ancho, alto en píxeles del lienzo base.
+    pub rect: [f32; 4],
+    /// Recorte en píxeles de la fuente: izquierda, arriba, derecha, abajo.
+    #[serde(default)]
+    pub crop: [f32; 4],
+    /// Posición en el lienzo vertical. Sin definir, se calcula a partir de la horizontal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vrect: Option<[f32; 4]>,
+    /// Brillo, contraste y color (solo la cámara). Es de la cámara: vale igual en todas las escenas.
+    #[serde(default, rename = "imagen", skip_serializing_if = "CamLook::is_neutral")]
+    pub look: CamLook,
+}
+
+/// Ajustes de imagen de la cámara, de -100 a 100 (0 = como viene).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CamLook {
+    #[serde(rename = "brillo")]
+    pub brightness: i32,
+    #[serde(rename = "contraste")]
+    pub contrast: i32,
+    #[serde(rename = "sombras")]
+    pub shadows: i32,
+    #[serde(rename = "color")]
+    pub saturation: i32,
+    #[serde(rename = "calidez")]
+    pub warmth: i32,
+}
+
+impl CamLook {
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Los números para la placa de video; None si no hay nada que cambiar.
+    pub fn shader(&self) -> Option<crate::gfx::Look> {
+        if self.is_neutral() {
+            return None;
+        }
+        let k = |v: i32| v.clamp(-100, 100) as f32 / 100.0;
+        Some(crate::gfx::Look {
+            brightness: k(self.brightness) * 0.4,
+            contrast: 1.0 + k(self.contrast) * if self.contrast > 0 { 1.0 } else { 0.7 },
+            saturation: 1.0 + k(self.saturation),
+            warmth: k(self.warmth),
+            gamma: 2f32.powf(-k(self.shadows)),
+        })
+    }
+}
+
+impl Item {
+    /// Rectángulo en el lienzo pedido.
+    pub fn rect_in(&self, vertical: bool) -> [f32; 4] {
+        if !vertical {
+            return self.rect;
+        }
+        if let Some(r) = self.vrect {
+            return r;
+        }
+        let [x, y, w, h] = self.rect;
+        let full = x <= 0.5 && y <= 0.5 && w >= BASE_W as f32 - 1.0 && h >= BASE_H as f32 - 1.0;
+        match self.source {
+            // Un fondo de color llena todo el vertical.
+            Source::Color { .. } if full => [0.0, 0.0, VBASE_W as f32, VBASE_H as f32],
+            // La cámara va arriba, a lo ancho, como en la mayoría de los streams verticales de juegos.
+            Source::Camera { .. } => {
+                let ch = VBASE_W as f32 * h.abs() / w.abs().max(1.0);
+                [0.0, 60.0, VBASE_W as f32, ch]
+            }
+            // Lo demás: toda la escena horizontal, achicada en una franja en el medio.
+            _ => {
+                let s = VBASE_W as f32 / BASE_W as f32;
+                let top = (VBASE_H as f32 - BASE_H as f32 * s) / 2.0 + 120.0;
+                [x * s, top + y * s, w * s, h * s]
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: u64,
+    pub name: String,
+    #[serde(default = "yes")]
+    pub visible: bool,
+    #[serde(default = "yes")]
+    pub open: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Scene {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub folders: Vec<Folder>,
+    /// En el orden de la lista: el primero queda arriba de todo.
+    #[serde(default)]
+    pub items: Vec<Item>,
+}
+
+impl Scene {
+    pub fn new(name: &str) -> Self {
+        Self { id: new_id(), name: name.into(), folders: Vec::new(), items: Vec::new() }
+    }
+
+    pub fn folder(&self, id: u64) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    /// Visible de verdad: el elemento y su carpeta.
+    pub fn shown(&self, item: &Item) -> bool {
+        item.visible && item.folder.and_then(|f| self.folder(f)).map_or(true, |f| f.visible)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "tipo")]
+pub enum AudioKind {
+    /// Un micrófono. `device` es el id de Windows del dispositivo; vacío = el predeterminado.
+    #[serde(rename = "microfono")]
+    Mic {
+        #[serde(default, rename = "dispositivo", skip_serializing_if = "String::is_empty")]
+        device: String,
+    },
+    #[serde(rename = "escritorio")]
+    Desktop,
+    /// Solo el sonido de un programa (y sus procesos hijos), por nombre del ejecutable.
+    #[serde(rename = "aplicacion")]
+    App { exe: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AudioSource {
+    pub id: u64,
+    pub name: String,
+    pub kind: AudioKind,
+    /// Ganancia lineal (1.0 = sin cambio).
+    #[serde(default = "one")]
+    pub volume: f32,
+    #[serde(default)]
+    pub muted: bool,
+    /// Efectos (se usan en el micrófono).
+    #[serde(default)]
+    pub fx: AudioFx,
+    /// Ya se vio que es una capturadora y se le sacaron los efectos de voz (una sola vez: después
+    /// manda lo que elija la persona).
+    #[serde(default, rename = "capturadora", skip_serializing_if = "std::ops::Not::not")]
+    pub capture_card: bool,
+}
+
+impl AudioSource {
+    /// Los efectos de voz arruinan el sonido de un juego: una capturadora va sin ellos. `card`: si el
+    /// dispositivo que usa ahora es una capturadora. Devuelve si cambió algo.
+    pub fn set_capture_card(&mut self, card: bool) -> bool {
+        if card == self.capture_card {
+            return false;
+        }
+        self.capture_card = card;
+        let (from, to) = if card { (AudioFx::voice(), AudioFx::default()) } else { (AudioFx::default(), AudioFx::voice()) };
+        // Si los ajustó a mano, quedan como los dejó.
+        if self.fx == from {
+            self.fx = to;
+        }
+        true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioFx {
+    /// Supresión de ruido (RNNoise).
+    #[serde(default)]
+    pub denoise: bool,
+    /// Ganancia de cada banda del ecualizador, en dB (-12 a +12).
+    #[serde(default)]
+    pub eq: [f32; 5],
+    /// Compuerta de ruido y su umbral en dBFS.
+    #[serde(default)]
+    pub gate: bool,
+    #[serde(default = "gate_default")]
+    pub gate_db: f32,
+}
+
+fn gate_default() -> f32 {
+    -45.0
+}
+
+impl Default for AudioFx {
+    fn default() -> Self {
+        Self { denoise: false, eq: [0.0; 5], gate: false, gate_db: gate_default() }
+    }
+}
+
+impl AudioFx {
+    /// Lo recomendado para un micrófono: sin ruido de fondo y la voz un poco más clara.
+    pub fn voice() -> Self {
+        Self { denoise: true, eq: [-2.0, -1.0, 0.0, 2.5, 1.0], gate: false, gate_db: gate_default() }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Collection {
+    pub scenes: Vec<Scene>,
+    #[serde(default)]
+    pub current: usize,
+    #[serde(default)]
+    pub audio: Vec<AudioSource>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Default for Collection {
+    fn default() -> Self {
+        let mut scene = Scene::new("Escena");
+        scene.items.push(Item {
+            id: new_id(),
+            name: "Pantalla".into(),
+            // La pantalla principal: la primera de la lista puede ser una secundaria quieta.
+            source: Source::Monitor { index: crate::capture::primary_monitor() },
+            visible: true,
+            locked: false,
+            folder: None,
+            rect: [0.0, 0.0, BASE_W as f32, BASE_H as f32],
+            crop: [0.0; 4],
+            vrect: None,
+            look: CamLook::default(),
+        });
+        Self {
+            scenes: vec![scene],
+            current: 0,
+            audio: vec![
+                AudioSource { id: new_id(), name: tr("Sonido del escritorio").into(), kind: AudioKind::Desktop, volume: 1.0, muted: false, fx: AudioFx::default(), capture_card: false },
+                AudioSource { id: new_id(), name: tr("Micrófono").into(), kind: AudioKind::Mic { device: String::new() }, volume: 1.0, muted: false, fx: AudioFx::voice(), capture_card: false },
+            ],
+        }
+    }
+}
+
+impl Collection {
+    /// Le pone a la cámara `key` estos ajustes de imagen en todas las escenas.
+    pub fn set_look(&mut self, key: &str, look: CamLook) {
+        for i in self.scenes.iter_mut().flat_map(|s| &mut s.items).filter(|i| i.source.key() == key) {
+            i.look = look;
+        }
+    }
+
+    /// Las cámaras recién agregadas toman los ajustes que ya tenían en otra escena.
+    pub fn share_looks(&mut self) {
+        let set: Vec<(String, CamLook)> = self.scenes.iter().flat_map(|s| &s.items).filter(|i| !i.look.is_neutral()).map(|i| (i.source.key(), i.look)).collect();
+        for (key, look) in set {
+            self.set_look(&key, look);
+        }
+    }
+
+    pub fn path() -> std::path::PathBuf {
+        config::app_dir().join("vivo-escenas.json")
+    }
+
+    pub fn load() -> Self {
+        let mut c: Collection = std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| log::warn!("vivo-escenas.json: {e}")).ok())
+            .unwrap_or_default();
+        if c.scenes.is_empty() {
+            c.scenes.push(Scene::new("Escena"));
+        }
+        c.current = c.current.min(c.scenes.len() - 1);
+        // Los ids nuevos siguen después del mayor guardado.
+        let max = c
+            .scenes
+            .iter()
+            .flat_map(|s| std::iter::once(s.id).chain(s.items.iter().map(|i| i.id)).chain(s.folders.iter().map(|f| f.id)))
+            .chain(c.audio.iter().map(|a| a.id))
+            .max()
+            .unwrap_or(0);
+        NEXT_ID.fetch_max(max + 1, Ordering::Relaxed);
+        c
+    }
+
+    pub fn save(&self) {
+        match serde_json::to_string_pretty(self) {
+            Ok(t) => {
+                if let Err(e) = std::fs::write(Self::path(), t) {
+                    log::warn!("no se pudieron guardar las escenas: {e}");
+                }
+            }
+            Err(e) => log::warn!("no se pudieron guardar las escenas: {e}"),
+        }
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.scenes[self.current.min(self.scenes.len() - 1)]
+    }
+
+    pub fn scene_mut(&mut self) -> &mut Scene {
+        let i = self.current.min(self.scenes.len() - 1);
+        &mut self.scenes[i]
+    }
+}
+
+/// Ajusta un tamaño dentro del lienzo base, centrado y sin deformar.
+pub fn fit(w: u32, h: u32) -> [f32; 4] {
+    if w == 0 || h == 0 {
+        return [0.0, 0.0, BASE_W as f32, BASE_H as f32];
+    }
+    let s = (BASE_W as f32 / w as f32).min(BASE_H as f32 / h as f32);
+    let (dw, dh) = (w as f32 * s, h as f32 * s);
+    [(BASE_W as f32 - dw) / 2.0, (BASE_H as f32 - dh) / 2.0, dw, dh]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_imagen_de_la_camara_vale_en_todas_las_escenas() {
+        let cam = |link: &str| Item { id: new_id(), name: "c".into(), source: Source::Camera { name: "c".into(), link: link.into() }, visible: true, locked: false, folder: None, rect: [0.0; 4], crop: [0.0; 4], vrect: None, look: CamLook::default() };
+        let mut col = Collection::default();
+        col.scenes[0].items.insert(0, cam("a"));
+        let look = CamLook { brightness: 20, warmth: -10, ..Default::default() };
+        col.set_look("camara:a", look);
+        // Se guarda, y lo que se guardó con una versión anterior (sin el campo) se sigue leyendo.
+        let t = serde_json::to_string(&col.scenes[0].items[0]).unwrap();
+        assert!(t.contains("\"brillo\":20"), "{t}");
+        assert_eq!(serde_json::from_str::<Item>(&t).unwrap().look, look);
+        assert!(!serde_json::to_string(&col.scenes[0].items[1]).unwrap().contains("imagen\":{"));
+        // Escenas nuevas: la misma cámara hereda, otra no.
+        let mut s = Scene::new("Otra");
+        s.items = vec![cam("a"), cam("b")];
+        col.scenes.push(s);
+        col.share_looks();
+        assert_eq!(col.scenes[1].items[0].look, look);
+        assert!(col.scenes[1].items[1].look.is_neutral());
+        // Volver a la original, en todas.
+        col.set_look("camara:a", CamLook::default());
+        assert!(col.scenes.iter().flat_map(|s| &s.items).all(|i| i.look.is_neutral()));
+    }
+
+    #[test]
+    fn la_capturadora_va_sin_efectos_de_voz() {
+        // Como la guardaba la 1.0.7: sin el campo nuevo y con los efectos de micrófono.
+        let mut v = serde_json::to_value(AudioSource { id: 1, name: "Capturadora".into(), kind: AudioKind::Mic { device: "x".into() }, volume: 1.0, muted: false, fx: AudioFx::voice(), capture_card: false }).unwrap();
+        assert!(v.get("capturadora").is_none());
+        let mut a: AudioSource = serde_json::from_value(v.clone()).unwrap();
+        assert!(a.set_capture_card(true));
+        assert_eq!(a.fx, AudioFx::default());
+        // Una sola vez: si la persona los prende, quedan prendidos, también después de guardar y abrir.
+        a.fx = AudioFx::voice();
+        v = serde_json::to_value(&a).unwrap();
+        a = serde_json::from_value(v).unwrap();
+        assert!(!a.set_capture_card(true));
+        assert_eq!(a.fx, AudioFx::voice());
+        // Si pasa a usar un micrófono de verdad, vuelven los de voz.
+        a.fx = AudioFx::default();
+        assert!(a.set_capture_card(false));
+        assert_eq!(a.fx, AudioFx::voice());
+        // Lo ajustado a mano no se toca.
+        a.fx.gate = true;
+        a.set_capture_card(true);
+        assert!(a.fx.gate && a.fx.denoise);
+    }
+}

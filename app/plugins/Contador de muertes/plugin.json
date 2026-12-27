@@ -1,0 +1,2 @@
+{ "nombre": "Contador de muertes", "autor": "WALD", "version": "1.0",
+  "descripcion": "Botones para sumar o restar muertes. El número queda guardado aunque cierres WALD." }

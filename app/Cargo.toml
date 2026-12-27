@@ -1,0 +1,94 @@
+[package]
+name = "vivo"
+version = "1.0.8"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Multistream nativo para Windows: un solo encode por hardware, varios destinos RTMP."
+
+[dependencies]
+# Fuente de navegador (WebView2). Misma versión de `windows` que el resto.
+webview2-com = "=0.33.0"
+windows-core = "=0.58.0"
+anyhow = "1"
+crossbeam-channel = "0.5"
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+log = "0.4"
+native-tls = "=0.2.14"
+# schannel >= 0.1.28 usa raw-dylib, que la toolchain GNU no enlaza bien sin dlltool.
+schannel = "=0.1.27"
+egui = { version = "=0.31.1", default-features = false, features = ["default_fonts"] }
+gif = { version = "0.13", default-features = false, features = ["std"] }
+# Plugins de la comunidad: scripts encerrados (sin archivos, sin red, con tope de trabajo).
+# «no_module» saca «import», que podría leer archivos del disco.
+rhai = { version = "1.27", features = ["no_module", "no_custom_syntax", "only_i64"] }
+# Las versiones nuevas de estas traen getrandom 0.4 (raw-dylib), que la toolchain GNU no enlaza.
+ahash = "=0.8.11"
+const-random = "=0.1.18"
+const-random-macro = "=0.1.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# parking_lot_core >= 0.9.11 usa windows-link (raw-dylib).
+parking_lot_core = "=0.9.10"
+nnnoiseless = { version = "0.5", default-features = false }
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_Ole",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Controls",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_SystemInformation",
+    "Win32_Graphics_Imaging",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Graphics_DirectComposition",
+    "Win32_System_Registry",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Input_Ime",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_Controls_Dialogs",
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture", "Foundation_Numerics", "System", "UI_Composition",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "implement",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
