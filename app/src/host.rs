@@ -738,6 +738,9 @@ impl<A: App> Host<A> {
             }
             0x02A3 => {
                 // WM_MOUSELEAVE
+                if std::env::var_os("WALD_PRUEBA_MOUSE").is_some() {
+                    return Some(LRESULT(0)); // pruebas con el mouse simulado: el de verdad está en otro lado
+                }
                 self.tracking = false;
                 self.pointer = None;
                 self.events.push(Event::PointerGone);

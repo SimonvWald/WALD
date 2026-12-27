@@ -368,7 +368,7 @@
 "Pausa",
 "Pausado por errores (mirá Ajustes → Plugins)",
 "Pausado por tener muchos errores seguidos. Arreglalo y tocá «Recargar».",
-"Pegá el link de la alerta o widget (Streamlabs, StreamElements, Botrix, contador de seguidores…):",
+"Pegá el link del chat, la alerta o el widget (Kick, Streamlabs, StreamElements, Botrix…):",
 "Perdidos en internet",
 "Perfiles listos",
 "Plan Alto rendimiento, Modo Juego, sin grabación de fondo de Xbox y juegos en ventana optimizados. Después te muestra qué programas conviene cerrar",
@@ -678,5 +678,11 @@
 "Volver a la imagen original",
 "Se usa en todas las escenas que tengan esta cámara.",
 "Brillo, contraste y color…",
-"Brillo"
+"Brillo",
+"Chat",
+"Alerta",
+"Pantalla completa",
+"A medida:",
+"Aplicar (la página se vuelve a cargar)",
+"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla"
 ]

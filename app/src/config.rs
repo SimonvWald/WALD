@@ -144,6 +144,8 @@ pub struct Settings {
     pub lang: String,
     /// Avisar cuando hay una versión nueva de WALD.
     pub update_notice: bool,
+    /// Ya cambió de tamaño una fuente con el mouse: no hace falta mostrarle cómo.
+    pub move_hint_seen: bool,
     /// Prender la repetición al abrir Vivo.
     pub replay_auto: bool,
     /// Fundido al cambiar de escena, en ms (0 = corte).
@@ -211,6 +213,7 @@ impl Default for Settings {
             clips_dir: String::new(),
             lang: String::new(),
             update_notice: true,
+            move_hint_seen: false,
             replay_auto: false,
             transition_ms: 300,
             hotkeys: default_hotkeys(),
@@ -298,6 +301,7 @@ impl Settings {
                 "carpeta_clips" => s.clips_dir = v.to_string(),
                 "idioma" => s.lang = v.trim().to_string(),
                 "avisar_version" => s.update_notice = b,
+                "ayuda_mover_vista" => s.move_hint_seen = b,
                 "repeticion_seg" => s.replay_secs = v.parse::<u32>().unwrap_or(30).clamp(5, 300),
                 "repeticion_auto" => s.replay_auto = b,
                 "transicion_ms" => s.transition_ms = v.parse::<u32>().unwrap_or(300).min(3000),
@@ -348,6 +352,7 @@ impl Settings {
         t += &format!("repeticion_seg={}\nrepeticion_auto={}\ntransicion_ms={}\n", self.replay_secs, b(self.replay_auto), self.transition_ms);
         t += &format!("clip_vertical={}\ncarpeta_clips={}\nidioma={}\npistas_separadas={}\nformato_grabacion={}\n", b(self.clip_vertical), self.clips_dir, self.lang, b(self.split_tracks), self.rec_format);
         t += &format!("avisar_version={}\n", b(self.update_notice));
+        t += &format!("ayuda_mover_vista={}\n", b(self.move_hint_seen));
         let rules: Vec<String> = self.auto_rules.iter().map(|(e, sc)| format!("{e}=>{sc}")).collect();
         t += &format!("escena_auto={}\nescena_auto_adelante={}\nescena_auto_volver={}\nescena_auto_reglas={}\n", b(self.auto_scene), b(self.auto_front), self.auto_back, rules.join(";;"));
         for (a, k) in &self.hotkeys {

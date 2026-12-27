@@ -251,6 +251,8 @@ struct AddDialog {
     color: [u8; 4],
     url: String,
     size: (u32, u32),
+    /// Todavía no eligió el tamaño a mano: se sugiere según el link.
+    size_auto: bool,
     text: scene::TextStyle,
     video: String,
     looped: bool,
@@ -353,7 +355,7 @@ fn sync_edits(base: &mut Settings, cur: &Settings, s: &mut Settings, edits: &mut
     macro_rules! follow {
         ($($f:ident),*) => { $( if cur.$f != base.$f { s.$f = cur.$f; } )* };
     }
-    follow!(width, height, fps, kbps, quality, cursor);
+    follow!(width, height, fps, kbps, quality, cursor, move_hint_seen);
     if cur.dests != base.dests {
         for (i, d) in cur.dests.iter().enumerate() {
             // Puede haber dos con la misma dirección: el segundo va con el segundo.
@@ -410,6 +412,8 @@ struct Vivo {
     rename: Option<Rename>,
     add: Option<AddDialog>,
     props: Option<u64>,
+    /// Tamaño de página a medio cambiar en Propiedades (se aplica con el botón).
+    page_edit: Option<(u64, (u32, u32))>,
     settings_win: Option<(Settings, Vec<DestEdit>, u8)>,
     /// Los ajustes como estaban la última vez que los miró la ventana de Ajustes.
     win_base: Option<Settings>,
@@ -450,6 +454,60 @@ struct Vivo {
 }
 
 const HANDLE_DIRS: [(i8, i8); 8] = [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)];
+
+/// Dónde van las manijas de una fuente que en pantalla va de `a` a `b`. Las que caerían en el
+/// borde o afuera de la vista previa se corren hacia adentro, para poder verlas y agarrarlas.
+fn handle_points(a: Pos2, b: Pos2, area: Rect) -> [Pos2; 8] {
+    let inner = area.shrink(8.0);
+    let clamp = Rect::from_two_pos(a, b).intersects(area) && inner.is_positive();
+    // Primero las esquinas: así las del medio quedan en el medio de lo que se ve y no se enciman.
+    let (a, b) = if clamp { (inner.clamp(a), inner.clamp(b)) } else { (a, b) };
+    HANDLE_DIRS.map(|(dx, dy)| Pos2::new(a.x + (b.x - a.x) * (dx as f32 + 1.0) / 2.0, a.y + (b.y - a.y) * (dy as f32 + 1.0) / 2.0))
+}
+
+/// Bordes (izquierda, arriba, derecha, abajo) de una fuente al arrastrar una manija `mx`, `my`.
+fn resize_edges([x, y, w, h]: [f32; 4], (dx, dy): (i8, i8), mx: f32, my: f32, free: bool) -> [f32; 4] {
+    let (mut l, mut t, mut r, mut b) = (x, y, x + w, y + h);
+    if dx < 0 { l += mx } else if dx > 0 { r += mx }
+    if dy < 0 { t += my } else if dy > 0 { b += my }
+    if dx != 0 && dy != 0 && !free && w.abs() > 1.0 && h.abs() > 1.0 {
+        // Manda el lado que más se movió: arrastrar solo de costado también tiene que achicar.
+        let (sx, sy) = ((r - l) / w, (b - t) / h);
+        let s = if (sx - 1.0).abs() >= (sy - 1.0).abs() { sx } else { sy };
+        if dx < 0 { l = r - w * s } else { r = l + w * s }
+        if dy < 0 { t = b - h * s } else { b = t + h * s }
+    }
+    [l, t, r, b]
+}
+
+/// Manija más cercana al puntero. En las fuentes chicas se achica la zona, así queda lugar para moverlas.
+fn pick_handle(points: &[Pos2; 8], p: Pos2) -> Option<usize> {
+    let r = Rect::from_points(points);
+    let reach = (r.width().min(r.height()) / 4.0).clamp(5.0, 13.0);
+    let (i, d) = points.iter().map(|q| q.distance(p)).enumerate().min_by(|x, y| x.1.total_cmp(&y.1))?;
+    (d < reach).then_some(i)
+}
+
+/// Tamaño de una página: medidas comunes o a mano. Devuelve si la persona eligió algo.
+fn page_size_editor(ui: &mut Ui, size: &mut (u32, u32)) -> bool {
+    let before = *size;
+    let mut picked = false;
+    ui.horizontal(|ui| {
+        for (n, w, h) in scene::PAGE_SIZES {
+            if ui.selectable_label(*size == (w, h), format!("{} · {w}×{h}", tr(n))).clicked() {
+                *size = (w, h);
+                picked = true;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("A medida:"));
+        ui.add(egui::DragValue::new(&mut size.0).range(64..=3840).speed(2.0));
+        ui.label("×");
+        ui.add(egui::DragValue::new(&mut size.1).range(64..=2160).speed(2.0));
+    });
+    picked || *size != before
+}
 
 fn fmt_time(d: Duration) -> String {
     let s = d.as_secs();
@@ -880,7 +938,7 @@ impl Vivo {
         };
         let camera = (!self.cameras.is_empty()).then_some(0);
         let name = if kind == AddKind::Camera { self.cameras.first().map_or(name.to_string(), |c| c.name.clone()) } else { name.to_string() };
-        self.add = Some(AddDialog { kind, name, monitor: capture::primary_monitor(), window: None, cursor: true, camera, image: String::new(), color: [40, 40, 48, 255], url: String::new(), size: (1920, 1080), text: Default::default(), video: String::new(), looped: true });
+        self.add = Some(AddDialog { kind, name, monitor: capture::primary_monitor(), window: None, cursor: true, camera, image: String::new(), color: [40, 40, 48, 255], url: String::new(), size: scene::page_size_for(""), size_auto: true, text: Default::default(), video: String::new(), looped: true });
     }
 
     fn insert_item(&mut self, name: String, source: Source) {
@@ -1641,7 +1699,7 @@ impl Vivo {
             (AddKind::Text, 0, tr("T  Texto o cartel")),
             (AddKind::Text, 1, tr("⏱  Cuenta regresiva")),
             (AddKind::Text, 2, tr("#  Contador (muertes, kills…)")),
-            (AddKind::Browser, 0, tr("🌐  Overlay de internet (link)")),
+            (AddKind::Browser, 0, tr("🌐  Página web o chat (link)")),
             (AddKind::Alerts, 0, tr("🔔  Alertas de Kick")),
             (AddKind::Color, 0, tr("⬛  Color de fondo")),
         ] {
@@ -2254,19 +2312,14 @@ impl Vivo {
         }
 
         // Selección y manijas.
-        let handles = |r: [f32; 4]| -> Vec<Pos2> {
-            HANDLE_DIRS
-                .iter()
-                .map(|(dx, dy)| to_screen(r[0] + r[2] * (*dx as f32 + 1.0) / 2.0, r[1] + r[3] * (*dy as f32 + 1.0) / 2.0))
-                .collect()
-        };
+        let handles = |r: [f32; 4]| handle_points(to_screen(r[0], r[1]), to_screen(r[0] + r[2], r[1] + r[3]), avail);
         let hover = resp.hover_pos();
         let sel_item = self.selected.and_then(|id| self.item(id).cloned()).filter(|i| self.col.scene().shown(i));
 
         // Cursor según lo que hay debajo.
         if let (Some(p), Some(it)) = (hover, &sel_item) {
             if !it.locked {
-                if let Some(h) = handles(it.rect).iter().position(|q| q.distance(p) < 9.0) {
+                if let Some(h) = pick_handle(&handles(it.rect), p) {
                     let icon = match HANDLE_DIRS[h] {
                         (0, _) => egui::CursorIcon::ResizeVertical,
                         (_, 0) => egui::CursorIcon::ResizeHorizontal,
@@ -2306,7 +2359,7 @@ impl Vivo {
                 self.drag = Drag::None;
                 if let Some(it) = &sel_item {
                     if !it.locked {
-                        if let Some(h) = handles(it.rect).iter().position(|q| q.distance(p) < 9.0) {
+                        if let Some(h) = pick_handle(&handles(it.rect), p) {
                             self.drag = Drag::Resize { id: it.id, handle: h, start: it.rect, ptr: p };
                         }
                     }
@@ -2360,38 +2413,9 @@ impl Vivo {
                         let (dx, dy) = HANDLE_DIRS[handle];
                         let mx = (p.x - ptr.x) / scale;
                         let my = (p.y - ptr.y) / scale;
-                        let [x, y, w, h] = start;
-                        let (mut l, mut tp, mut r, mut b) = (x, y, x + w, y + h);
-                        if dx < 0 {
-                            l += mx;
-                        }
-                        if dx > 0 {
-                            r += mx;
-                        }
-                        if dy < 0 {
-                            tp += my;
-                        }
-                        if dy > 0 {
-                            b += my;
-                        }
                         // En las esquinas se mantiene la proporción (con Shift se deforma libre).
                         let free = ui.input(|i| i.modifiers.shift);
-                        if dx != 0 && dy != 0 && !free && w.abs() > 1.0 && h.abs() > 1.0 {
-                            let sx = (r - l) / w;
-                            let sy = (b - tp) / h;
-                            let s = if sx.abs() > sy.abs() { sx } else { sy };
-                            let (nw, nh) = (w * s, h * s);
-                            if dx < 0 {
-                                l = r - nw;
-                            } else {
-                                r = l + nw;
-                            }
-                            if dy < 0 {
-                                tp = b - nh;
-                            } else {
-                                b = tp + nh;
-                            }
-                        }
+                        let [mut l, mut tp, mut r, mut b] = resize_edges(start, (dx, dy), mx, my, free);
                         for (v, edge) in [(&mut l, 0.0), (&mut r, BASE_W as f32), (&mut tp, 0.0), (&mut b, BASE_H as f32)] {
                             if (*v - edge).abs() < snap {
                                 *v = edge;
@@ -2409,6 +2433,10 @@ impl Vivo {
             }
         }
         if resp.drag_stopped() {
+            if matches!(self.drag, Drag::Resize { .. }) && !self.settings.move_hint_seen {
+                self.settings.move_hint_seen = true;
+                let _ = self.settings.save();
+            }
             self.drag = Drag::None;
         }
         resp.context_menu(|ui| {
@@ -2476,10 +2504,19 @@ impl Vivo {
             let [x, y, w, h] = it.rect;
             let r = Rect::from_two_pos(to_screen(x, y), to_screen(x + w, y + h));
             let color = if it.locked { t.weak } else { Color32::from_rgb(230, 70, 70) };
-            painter.rect_stroke(r, rr(0.0), Stroke::new(1.5f32, color), egui::StrokeKind::Middle);
+            painter.rect_stroke(r.intersect(avail.shrink(1.0)), rr(0.0), Stroke::new(1.5f32, color), egui::StrokeKind::Middle);
             if !it.locked {
                 for p in handles(it.rect) {
-                    painter.rect_filled(Rect::from_center_size(p, Vec2::splat(8.0)), rr(1.0), color);
+                    let q = Rect::from_center_size(p, Vec2::splat(11.0));
+                    painter.rect_filled(q, rr(2.0), Color32::WHITE);
+                    painter.rect_stroke(q, rr(2.0), Stroke::new(2.0f32, color), egui::StrokeKind::Inside);
+                }
+                // La primera vez se explica cómo se acomoda (solo se ve acá, no en el stream).
+                if !self.settings.move_hint_seen && matches!(it.source, Source::Browser { .. }) && matches!(self.drag, Drag::None) {
+                    let g = painter.layout(tr("Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla").to_string(), FontId::proportional(13.0), Color32::WHITE, (rect.width() - 60.0).max(80.0));
+                    let bg = Rect::from_center_size(Pos2::new(rect.center().x, rect.bottom() - 34.0 - g.size().y / 2.0), g.size() + Vec2::new(24.0, 14.0));
+                    painter.rect_filled(bg, rr(8.0), Color32::from_black_alpha(215));
+                    painter.galley(bg.center() - g.size() / 2.0, g, Color32::WHITE);
                 }
             }
             if matches!(self.drag, Drag::Resize { .. } | Drag::Move { .. }) {
@@ -2521,7 +2558,7 @@ impl Vivo {
             AddKind::Image => tr("Agregar imagen"),
             AddKind::Color => tr("Agregar color"),
             AddKind::Alerts => tr("Agregar alertas de Kick"),
-            AddKind::Browser => tr("Agregar overlay de internet (link)"),
+            AddKind::Browser => tr("Agregar página web o chat (link)"),
             AddKind::Text => match d.text.mode {
                 1 => tr("Agregar cuenta regresiva"),
                 2 => tr("Agregar contador"),
@@ -2616,16 +2653,15 @@ impl Vivo {
                     d.color = c.to_srgba_unmultiplied();
                 }
                 AddKind::Browser => {
-                    ui.label(tr("Pegá el link de la alerta o widget (Streamlabs, StreamElements, Botrix, contador de seguidores…):"));
-                    ui.add(egui::TextEdit::singleline(&mut d.url).hint_text("https://…").desired_width(f32::INFINITY));
-                    ui.horizontal(|ui| {
-                        ui.label(tr("Tamaño de la página"));
-                        for (w, h, n) in [(1920, 1080, "1920×1080"), (1280, 720, "1280×720"), (800, 600, "800×600")] {
-                            if ui.selectable_label(d.size == (w, h), n).clicked() {
-                                d.size = (w, h);
-                            }
-                        }
-                    });
+                    ui.label(tr("Pegá el link del chat, la alerta o el widget (Kick, Streamlabs, StreamElements, Botrix…):"));
+                    let link = ui.add(egui::TextEdit::singleline(&mut d.url).hint_text("https://…").desired_width(f32::INFINITY));
+                    if link.changed() && d.size_auto {
+                        d.size = scene::page_size_for(&d.url);
+                    }
+                    ui.label(tr("Tamaño de la página"));
+                    if page_size_editor(ui, &mut d.size) {
+                        d.size_auto = false;
+                    }
                     ui.label(RichText::new(tr("La página se ve con fondo transparente y su sonido entra al stream por «Sonido del escritorio». Usa el motor de Edge que ya trae Windows: cada link abierto suma unos 100–200 MB de RAM.")).size(12.0).color(self.theme.weak));
                 }
                 AddKind::Alerts => {
@@ -2693,6 +2729,7 @@ impl Vivo {
         let err = self.source_error(&it.source);
         let mut open = true;
         let mut action = 0;
+        let mut new_page = None;
         let before = format!("{:?}", (&it.rect, &it.crop, &it.source, &it.name, &it.look));
         egui::Window::new(tf!("Propiedades — {}", it.name)).id(Id::new("props")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             egui::Grid::new("props_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -2753,8 +2790,18 @@ impl Vivo {
                         ui.label(tr("Link"));
                         ui.label(short(url, 50)).on_hover_text(url.as_str());
                         ui.end_row();
-                        ui.label(tr("Tamaño"));
-                        ui.label(format!("{width}×{height}"));
+                        ui.label(tr("Tamaño de la página"));
+                        ui.vertical(|ui| {
+                            let now = (*width, *height);
+                            let mut s = self.page_edit.filter(|e| e.0 == id).map_or(now, |e| e.1);
+                            page_size_editor(ui, &mut s);
+                            self.page_edit = (s != now).then_some((id, s));
+                            // Con botón: cada cambio vuelve a cargar la página.
+                            if s != now && ui.button(tr("Aplicar (la página se vuelve a cargar)")).clicked() {
+                                new_page = Some(s);
+                                self.page_edit = None;
+                            }
+                        });
                         ui.end_row();
                     }
                     Source::Alerts { style } => {
@@ -2818,6 +2865,9 @@ impl Vivo {
                 }
             });
         });
+        if let Some((w, h)) = new_page {
+            it.resize_page(w, h);
+        }
         let had_gif = matches!(self.item(id).map(|i| &i.source), Some(Source::Alerts { style }) if style.has_gif());
         let has_gif = matches!(&it.source, Source::Alerts { style } if style.has_gif());
         fit_alert_rect(&mut it, had_gif, has_gif);
@@ -3585,6 +3635,7 @@ pub fn run(go_live: bool) -> Result<()> {
             rename: None,
             add: None,
             props: None,
+            page_edit: None,
             settings_win: None,
             win_base: None,
             win_restore: None,
@@ -3706,5 +3757,43 @@ mod settings_tests {
         cur.dests.remove(0);
         sync_edits(&mut base, &cur, &mut s, &mut edits);
         assert_eq!(edits.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use super::*;
+
+    #[test]
+    fn la_esquina_achica_en_cualquier_direccion() {
+        let full = [0.0, 0.0, 1920.0, 1080.0];
+        let half = [0.0, 0.0, 960.0, 540.0];
+        // Solo de costado, solo para arriba y en diagonal: siempre achica y mantiene la proporción.
+        assert_eq!(resize_edges(full, (1, 1), -960.0, 0.0, false), half);
+        assert_eq!(resize_edges(full, (1, 1), 0.0, -540.0, false), half);
+        assert_eq!(resize_edges(full, (1, 1), -960.0, -540.0, false), half);
+        assert_eq!(resize_edges(full, (-1, -1), 960.0, 0.0, false), [960.0, 540.0, 1920.0, 1080.0]);
+        // Agrandar también, y con Shift cada lado va por su cuenta.
+        assert_eq!(resize_edges(half, (1, 1), 960.0, 10.0, false), full);
+        assert_eq!(resize_edges(full, (1, 1), -960.0, 0.0, true), [0.0, 0.0, 960.0, 1080.0]);
+        // Las de los costados mueven un solo borde.
+        assert_eq!(resize_edges(full, (1, 0), -100.0, 50.0, false), [0.0, 0.0, 1820.0, 1080.0]);
+    }
+
+    /// Con la fuente ocupando toda la vista previa, las manijas quedan adentro y se pueden agarrar.
+    #[test]
+    fn manijas_a_la_vista() {
+        let area = Rect::from_min_max(Pos2::ZERO, Pos2::new(960.0, 540.0));
+        let full = handle_points(area.min, area.max, area);
+        assert!(full.iter().all(|p| area.shrink(7.0).contains(*p)));
+        assert_eq!(pick_handle(&full, Pos2::new(954.0, 534.0)), Some(4));
+        assert_eq!(pick_handle(&full, area.center()), None);
+        // Más grande que la vista previa: igual se llega a la esquina.
+        let big = handle_points(Pos2::new(-500.0, -500.0), Pos2::new(3000.0, 3000.0), area);
+        assert_eq!(pick_handle(&big, Pos2::new(950.0, 530.0)), Some(4));
+        // Las de adentro no se corren, y en una chica el medio sirve para mover.
+        let small = handle_points(Pos2::new(100.0, 100.0), Pos2::new(130.0, 130.0), area);
+        assert_eq!(small[0], Pos2::new(100.0, 100.0));
+        assert_eq!(pick_handle(&small, Pos2::new(115.0, 115.0)), None);
     }
 }

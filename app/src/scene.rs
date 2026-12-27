@@ -284,6 +284,33 @@ pub struct Item {
     pub look: CamLook,
 }
 
+impl Item {
+    /// Cambia el tamaño de la página de un navegador: sigue en su lugar y con la misma escala.
+    pub fn resize_page(&mut self, w: u32, h: u32) {
+        let Source::Browser { width, height, .. } = &mut self.source else { return };
+        let old = (*width as f32, *height as f32);
+        (*width, *height) = (w, h);
+        let seen = |w: f32, h: f32, c: &[f32; 4]| ((w - c[0] - c[2]).max(1.0), (h - c[1] - c[3]).max(1.0));
+        let (ow, oh) = seen(old.0, old.1, &self.crop);
+        if self.crop[0] + self.crop[2] >= w as f32 || self.crop[1] + self.crop[3] >= h as f32 {
+            self.crop = [0.0; 4];
+        }
+        let (nw, nh) = seen(w as f32, h as f32, &self.crop);
+        self.rect[2] = (self.rect[2] / ow * nw).round();
+        self.rect[3] = (self.rect[3] / oh * nh).round();
+    }
+}
+
+/// Medidas más comunes para una página: (nombre, ancho, alto).
+pub const PAGE_SIZES: [(&str, u32, u32); 3] = [("Chat", 400, 600), ("Alerta", 800, 600), ("Pantalla completa", 1920, 1080)];
+
+/// Tamaño sugerido según el link: los chats van altos y angostos, los overlays ocupan todo.
+pub fn page_size_for(url: &str) -> (u32, u32) {
+    let u = url.to_lowercase();
+    let i = if u.contains("chat") { 0 } else if u.contains("overlay") { 2 } else { 1 };
+    (PAGE_SIZES[i].1, PAGE_SIZES[i].2)
+}
+
 /// Ajustes de imagen de la cámara, de -100 a 100 (0 = como viene).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -589,6 +616,22 @@ pub fn fit(w: u32, h: u32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tamano_de_pagina() {
+        assert_eq!(page_size_for("https://kick.com/popout/alguien/chat"), (400, 600));
+        assert_eq!(page_size_for("https://streamelements.com/overlay/abc"), (1920, 1080));
+        assert_eq!(page_size_for("https://streamlabs.com/alert-box/v3/abc"), (800, 600));
+        let mut it = Item { id: 1, name: "Web".into(), source: Source::Browser { url: "x".into(), width: 1920, height: 1080 }, visible: true, locked: false, folder: None, rect: [100.0, 50.0, 960.0, 540.0], crop: [0.0; 4], vrect: None, look: Default::default() };
+        it.resize_page(400, 600);
+        assert_eq!(it.rect, [100.0, 50.0, 200.0, 300.0]);
+        assert_eq!(it.source, Source::Browser { url: "x".into(), width: 400, height: 600 });
+        // Un recorte más grande que la página nueva se saca; la escala se mantiene.
+        it.crop = [300.0, 0.0, 0.0, 0.0];
+        it.rect[2] = 50.0;
+        it.resize_page(200, 600);
+        assert_eq!((it.crop, it.rect[2]), ([0.0; 4], 100.0));
+    }
 
     #[test]
     fn la_imagen_de_la_camara_vale_en_todas_las_escenas() {
