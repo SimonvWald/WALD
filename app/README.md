@@ -49,7 +49,6 @@ WALD guarda todo al lado del ejecutable: los ajustes y las claves en `vivo.ini`,
 ## Qué falta
 
 - Cámara virtual para programas de 32 bits y para los que solo aceptan cámaras de Media Foundation, como la app Cámara de Windows.
-- Pantalla verde (quitar el fondo de la cámara).
 - Chat unificado de Kick, Twitch y YouTube.
 - Versión para Linux. Hoy casi todo depende de Windows: hay que separar la captura, el encoder, el audio y la ventana.
 

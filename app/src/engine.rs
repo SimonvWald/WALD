@@ -266,6 +266,11 @@ impl Engine {
         [&self.main, &self.vert].into_iter().flatten().any(|p| p.encoder == encoder::SOFT_NAME)
     }
 
+    /// Algún encoder se cortó solo mientras se usaba (la placa dejó de responder).
+    pub fn encoder_failed(&self) -> bool {
+        [&self.main, &self.vert].into_iter().flatten().any(|p| p.enc_thread.is_finished())
+    }
+
     pub fn is_recording(&self) -> bool {
         self.record.is_some()
     }

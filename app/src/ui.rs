@@ -351,7 +351,7 @@ fn reorder(mut blocks: Vec<(Option<u64>, Vec<usize>)>, items: &[Item], drag: Row
 const VIDEO_SOUND_NOTE: &str = "Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.";
 
 /// Aviso cuando la placa no puede comprimir el video.
-const SOFT_NOTE: &str = "Tu placa de video no puede comprimir, así que lo hace el procesador. Si va a los saltos, bajá a 720p y 30 fps en Ajustes.";
+const SOFT_NOTE: &str = "La placa de video no pudo comprimir, así que lo hace el procesador. Si hay otro programa grabando o transmitiendo, cerralo y empezá de nuevo. Si va a los saltos, bajá a 720p y 30 fps en Ajustes.";
 
 struct DestEdit {
     name: String,
@@ -497,6 +497,8 @@ struct Vivo {
     engine: Engine,
     theme: Theme,
     applied_layout: Option<u8>,
+    /// Última vez que hubo que volver a empezar porque la placa dejó de comprimir.
+    encoder_restart: Option<Instant>,
     stats: Stats,
     last_stats: Instant,
     selected: Option<u64>,
@@ -736,6 +738,39 @@ impl Vivo {
             }
         }
         self.last_stats = Instant::now() - Duration::from_secs(5);
+    }
+
+    /// La placa dejó de comprimir en el medio: se cierra lo que había, que queda guardado, y se
+    /// empieza de nuevo. Si vuelve a pasar enseguida, se para y se avisa.
+    fn restart_encoder(&mut self) {
+        let (live, rec, replay) = (self.engine.is_live(), self.engine.is_recording(), self.engine.is_replay_on());
+        if let Some(h) = self.engine.stop_live() {
+            self.stopping.push(h);
+        }
+        self.last_stats = Instant::now() - Duration::from_secs(5);
+        let again = self.encoder_restart.is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+        self.encoder_restart = Some(Instant::now());
+        if again {
+            self.fail(tr("La placa de video dejó de comprimir y se cortó. Lo grabado hasta ahí quedó guardado. Cerrá otros programas que graben o transmitan y probá de nuevo."));
+            return;
+        }
+        let mut go = || -> Result<()> {
+            if live {
+                self.engine.start_stream(&self.settings)?;
+            }
+            if rec {
+                self.engine.start_record(&self.settings, None)?;
+            }
+            if replay {
+                self.engine.start_replay(&self.settings)?;
+            }
+            Ok(())
+        };
+        match go() {
+            Ok(()) if rec => self.fail(tr("La placa de video dejó de comprimir. WALD empezó de nuevo solo y la grabación sigue en otro archivo.")),
+            Ok(()) => self.fail(tr("La placa de video dejó de comprimir. WALD empezó de nuevo solo.")),
+            Err(e) => self.fail(tf!("La placa de video dejó de comprimir y no se pudo volver a empezar: {}", format!("{:#}", e))),
+        }
     }
 
     fn open_recordings(&mut self) {
@@ -1703,6 +1738,44 @@ fn fit_alert_rect(it: &mut scene::Item, had_gif: bool, has_gif: bool) {
     }
 }
 
+/// Pantalla verde: filas de la grilla de Propiedades.
+fn chroma_editor(ui: &mut Ui, chroma: &mut Option<scene::Chroma>) {
+    use scene::Chroma;
+    ui.label(tr("Pantalla verde"));
+    let mut on = chroma.is_some();
+    if ui.checkbox(&mut on, tr("Quitar el fondo de color")).on_hover_text(tr("Si tenés una tela verde o azul detrás, deja ver lo que haya debajo en la lista")).changed() {
+        *chroma = on.then(Chroma::default);
+    }
+    ui.end_row();
+    let Some(c) = chroma else { return };
+    ui.label(tr("Color del fondo"));
+    ui.horizontal(|ui| {
+        for (name, color) in [(tr("Verde"), Chroma::GREEN), (tr("Azul"), Chroma::BLUE)] {
+            if ui.selectable_label(c.color == color, name).clicked() {
+                c.color = color;
+            }
+        }
+        ui.color_edit_button_srgb(&mut c.color).on_hover_text(tr("Otro color"));
+    });
+    ui.end_row();
+    let base = Chroma::default();
+    let rows: [(&str, &str, &mut i32, i32); 3] = [
+        (tr("Cuánto quita"), tr("Subilo si queda fondo sin quitar. Bajalo si te borra partes a vos"), &mut c.similarity, base.similarity),
+        (tr("Borde suave"), tr("Más alto: el contorno queda más difuso"), &mut c.smoothness, base.smoothness),
+        (tr("Sacar reflejo"), tr("Quita el tinte que deja la tela en el pelo y la ropa"), &mut c.spill, base.spill),
+    ];
+    for (name, tip, v, back) in rows {
+        ui.label(name).on_hover_text(tip);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = 200.0;
+            if ui.add(egui::Slider::new(v, 1..=100)).on_hover_text(tip).double_clicked() {
+                *v = back;
+            }
+        });
+        ui.end_row();
+    }
+}
+
 /// Brillo, contraste y color de la cámara: filas de la grilla de Propiedades.
 fn cam_look_editor(ui: &mut Ui, look: &mut scene::CamLook, t: &Theme) {
     let rows: [(&str, &str, &mut i32); 5] = [
@@ -1725,8 +1798,9 @@ fn cam_look_editor(ui: &mut Ui, look: &mut scene::CamLook, t: &Theme) {
     }
     ui.label("");
     ui.vertical(|ui| {
-        if ui.add_enabled(!look.is_neutral(), egui::Button::new(tr("Volver a la imagen original"))).clicked() {
-            *look = Default::default();
+        let original = scene::CamLook { chroma: look.chroma, ..Default::default() };
+        if ui.add_enabled(*look != original, egui::Button::new(tr("Volver a la imagen original"))).clicked() {
+            *look = original;
         }
         ui.label(RichText::new(tr("Se usa en todas las escenas que tengan esta cámara.")).size(12.0).color(t.weak));
     });
@@ -1931,7 +2005,7 @@ impl Vivo {
                 act.push((it.id, 7, None));
             }
             r.context_menu(|ui| {
-                let label = if matches!(it.source, Source::Camera { .. }) { tr("Brillo, contraste y color…") } else { tr("Propiedades") };
+                let label = if matches!(it.source, Source::Camera { .. }) { tr("Brillo, color y pantalla verde…") } else { tr("Propiedades") };
                 if ui.button(label).clicked() {
                     act.push((it.id, 7, None));
                     ui.close_menu();
@@ -2663,7 +2737,7 @@ impl Vivo {
         resp.context_menu(|ui| {
             if let Some(id) = self.selected {
                 let camera = matches!(self.item(id).map(|i| &i.source), Some(Source::Camera { .. }));
-                if ui.button(if camera { tr("Brillo, contraste y color…") } else { tr("Propiedades") }).clicked() {
+                if ui.button(if camera { tr("Brillo, color y pantalla verde…") } else { tr("Propiedades") }).clicked() {
                     self.props = Some(id);
                     ui.close_menu();
                 }
@@ -2966,125 +3040,130 @@ impl Vivo {
         let old_video = if let Source::Video { path, .. } = &it.source { Some(path.clone()) } else { None };
         let before = format!("{:?}", (&it.rect, &it.crop, &it.source, &it.name, &it.look));
         egui::Window::new(tf!("Propiedades — {}", it.name)).id(Id::new("props")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            egui::Grid::new("props_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                ui.label(tr("Nombre"));
-                ui.text_edit_singleline(&mut it.name);
-                ui.end_row();
-                ui.label(tr("Tipo"));
-                ui.label(it.source.kind_label());
-                ui.end_row();
-                match &mut it.source {
-                    Source::Window { exe, title, cursor } => {
-                        ui.label(tr("Ventana"));
-                        ui.label(format!("{}  [{exe}]", short(title, 40)));
-                        ui.end_row();
-                        ui.label(tr("Cursor"));
-                        ui.checkbox(cursor, tr("Mostrar el cursor"));
-                        ui.end_row();
-                    }
-                    Source::Camera { name, .. } => {
-                        ui.label(tr("Dispositivo"));
-                        ui.label(name.as_str());
-                        ui.end_row();
-                        cam_look_editor(ui, &mut it.look, &self.theme);
-                    }
-                    Source::Image { path } => {
-                        ui.label(tr("Archivo"));
-                        ui.horizontal(|ui| {
-                            ui.label(short(path, 40)).on_hover_text(path.as_str());
-                            if ui.small_button(tr("Cambiar…")).clicked() {
-                                if let Some(p) = host::pick_image(self.hwnd) {
-                                    *path = p;
-                                }
-                            }
-                        });
-                        ui.end_row();
-                    }
-                    Source::Video { path, looped } => {
-                        ui.label(tr("Archivo"));
-                        ui.horizontal(|ui| {
-                            ui.label(short(path, 40)).on_hover_text(path.as_str());
-                            if ui.small_button(tr("Cambiar…")).clicked() {
-                                if let Some(p) = host::pick_file(self.hwnd, "Videos", "*.mp4;*.mov;*.webm;*.mkv;*.avi;*.wmv;*.m4v") {
-                                    *path = p;
-                                }
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("");
-                        ui.checkbox(looped, tr("Repetir sin parar"));
-                        ui.end_row();
-                        ui.label("");
-                        let mut on = self.col.audio.iter().any(|a| a.kind.video() == Some(path.as_str()));
-                        if ui.checkbox(&mut on, tr("Con sonido")).on_hover_text(tr(VIDEO_SOUND_NOTE)).changed() {
-                            video_sound = Some((path.clone(), on));
+            // En una pantalla chica no entra todo (la cámara con pantalla verde): se desplaza.
+            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 170.0).max(160.0)).show(ui, |ui| {
+                egui::Grid::new("props_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    ui.label(tr("Nombre"));
+                    ui.text_edit_singleline(&mut it.name);
+                    ui.end_row();
+                    ui.label(tr("Tipo"));
+                    ui.label(it.source.kind_label());
+                    ui.end_row();
+                    match &mut it.source {
+                        Source::Window { exe, title, cursor } => {
+                            ui.label(tr("Ventana"));
+                            ui.label(format!("{}  [{exe}]", short(title, 40)));
+                            ui.end_row();
+                            ui.label(tr("Cursor"));
+                            ui.checkbox(cursor, tr("Mostrar el cursor"));
+                            ui.end_row();
                         }
-                        ui.end_row();
-                    }
-                    Source::Text { style } => {
-                        ui.label(tr("Texto"));
-                        ui.vertical(|ui| text_style_editor(ui, style, &self.theme));
-                        ui.end_row();
-                    }
-                    Source::Browser { url, width, height } => {
-                        ui.label(tr("Link"));
-                        ui.label(short(url, 50)).on_hover_text(url.as_str());
-                        ui.end_row();
-                        ui.label(tr("Tamaño de la página"));
-                        ui.vertical(|ui| {
-                            let now = (*width, *height);
-                            let mut s = self.page_edit.filter(|e| e.0 == id).map_or(now, |e| e.1);
-                            page_size_editor(ui, &mut s);
-                            self.page_edit = (s != now).then_some((id, s));
-                            // Con botón: cada cambio vuelve a cargar la página.
-                            if s != now && ui.button(tr("Aplicar (la página se vuelve a cargar)")).clicked() {
-                                new_page = Some(s);
-                                self.page_edit = None;
-                            }
-                        });
-                        ui.end_row();
-                    }
-                    Source::Alerts { style } => {
-                        ui.label(tr("Alertas"));
-                        ui.vertical(|ui| alert_style_editor(ui, style, &self.theme, self.hwnd));
-                        ui.end_row();
-                    }
-                    Source::Color { rgba } => {
-                        ui.label(tr("Color"));
-                        let mut c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
-                        if ui.color_edit_button_srgba(&mut c).changed() {
-                            *rgba = c.to_srgba_unmultiplied();
+                        Source::Camera { name, .. } => {
+                            ui.label(tr("Dispositivo"));
+                            ui.label(name.as_str());
+                            ui.end_row();
+                            chroma_editor(ui, &mut it.look.chroma);
+                            cam_look_editor(ui, &mut it.look, &self.theme);
                         }
-                        ui.end_row();
+                        Source::Image { path } => {
+                            ui.label(tr("Archivo"));
+                            ui.horizontal(|ui| {
+                                ui.label(short(path, 40)).on_hover_text(path.as_str());
+                                if ui.small_button(tr("Cambiar…")).clicked() {
+                                    if let Some(p) = host::pick_image(self.hwnd) {
+                                        *path = p;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                        }
+                        Source::Video { path, looped } => {
+                            ui.label(tr("Archivo"));
+                            ui.horizontal(|ui| {
+                                ui.label(short(path, 40)).on_hover_text(path.as_str());
+                                if ui.small_button(tr("Cambiar…")).clicked() {
+                                    if let Some(p) = host::pick_file(self.hwnd, "Videos", "*.mp4;*.mov;*.webm;*.mkv;*.avi;*.wmv;*.m4v") {
+                                        *path = p;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("");
+                            ui.checkbox(looped, tr("Repetir sin parar"));
+                            ui.end_row();
+                            ui.label("");
+                            let mut on = self.col.audio.iter().any(|a| a.kind.video() == Some(path.as_str()));
+                            if ui.checkbox(&mut on, tr("Con sonido")).on_hover_text(tr(VIDEO_SOUND_NOTE)).changed() {
+                                video_sound = Some((path.clone(), on));
+                            }
+                            ui.end_row();
+                            chroma_editor(ui, &mut it.look.chroma);
+                        }
+                        Source::Text { style } => {
+                            ui.label(tr("Texto"));
+                            ui.vertical(|ui| text_style_editor(ui, style, &self.theme));
+                            ui.end_row();
+                        }
+                        Source::Browser { url, width, height } => {
+                            ui.label(tr("Link"));
+                            ui.label(short(url, 50)).on_hover_text(url.as_str());
+                            ui.end_row();
+                            ui.label(tr("Tamaño de la página"));
+                            ui.vertical(|ui| {
+                                let now = (*width, *height);
+                                let mut s = self.page_edit.filter(|e| e.0 == id).map_or(now, |e| e.1);
+                                page_size_editor(ui, &mut s);
+                                self.page_edit = (s != now).then_some((id, s));
+                                // Con botón: cada cambio vuelve a cargar la página.
+                                if s != now && ui.button(tr("Aplicar (la página se vuelve a cargar)")).clicked() {
+                                    new_page = Some(s);
+                                    self.page_edit = None;
+                                }
+                            });
+                            ui.end_row();
+                        }
+                        Source::Alerts { style } => {
+                            ui.label(tr("Alertas"));
+                            ui.vertical(|ui| alert_style_editor(ui, style, &self.theme, self.hwnd));
+                            ui.end_row();
+                        }
+                        Source::Color { rgba } => {
+                            ui.label(tr("Color"));
+                            let mut c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                            if ui.color_edit_button_srgba(&mut c).changed() {
+                                *rgba = c.to_srgba_unmultiplied();
+                            }
+                            ui.end_row();
+                        }
+                        Source::Monitor { index } => {
+                            ui.label(tr("Pantalla"));
+                            ui.label(format!("{}", *index + 1));
+                            ui.end_row();
+                        }
                     }
-                    Source::Monitor { index } => {
-                        ui.label(tr("Pantalla"));
-                        ui.label(format!("{}", *index + 1));
-                        ui.end_row();
-                    }
-                }
-                ui.label(tr("Tamaño original"));
-                ui.label(size.map_or("—".into(), |(w, h)| format!("{w} × {h}")));
-                ui.end_row();
-                ui.label(tr("Posición"));
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut it.rect[0]).prefix("x ").speed(1.0));
-                    ui.add(egui::DragValue::new(&mut it.rect[1]).prefix("y ").speed(1.0));
+                    ui.label(tr("Tamaño original"));
+                    ui.label(size.map_or("—".into(), |(w, h)| format!("{w} × {h}")));
+                    ui.end_row();
+                    ui.label(tr("Posición"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut it.rect[0]).prefix("x ").speed(1.0));
+                        ui.add(egui::DragValue::new(&mut it.rect[1]).prefix("y ").speed(1.0));
+                    });
+                    ui.end_row();
+                    ui.label(tr("Tamaño"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut it.rect[2]).prefix("ancho ").speed(1.0));
+                        ui.add(egui::DragValue::new(&mut it.rect[3]).prefix("alto ").speed(1.0));
+                    });
+                    ui.end_row();
+                    ui.label(tr("Recorte"));
+                    ui.horizontal(|ui| {
+                        for (v, p) in it.crop.iter_mut().zip(["izq ", "arr ", "der ", "aba "]) {
+                            ui.add(egui::DragValue::new(v).prefix(p).speed(1.0).range(0.0..=8000.0));
+                        }
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
-                ui.label(tr("Tamaño"));
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut it.rect[2]).prefix("ancho ").speed(1.0));
-                    ui.add(egui::DragValue::new(&mut it.rect[3]).prefix("alto ").speed(1.0));
-                });
-                ui.end_row();
-                ui.label(tr("Recorte"));
-                ui.horizontal(|ui| {
-                    for (v, p) in it.crop.iter_mut().zip(["izq ", "arr ", "der ", "aba "]) {
-                        ui.add(egui::DragValue::new(v).prefix(p).speed(1.0).range(0.0..=8000.0));
-                    }
-                });
-                ui.end_row();
             });
             if let Some(e) = &err {
                 ui.colored_label(Color32::from_rgb(240, 180, 60), format!("⚠ {e}"));
@@ -3136,7 +3215,7 @@ impl Vivo {
             if let Some(dst) = self.item_mut(id) {
                 *dst = it.clone();
             }
-            if matches!(it.source, Source::Camera { .. }) {
+            if it.source.has_key() {
                 self.col.set_look(&it.source.key(), it.look);
             }
             self.changed();
@@ -3761,8 +3840,16 @@ impl Vivo {
             self.eco = eco;
             crate::engine::set_eco(eco);
         }
+        // Si fue porque la placa dejó de comprimir, ya hay un cartel que lo explica mejor.
+        let explained = self.encoder_restart.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
+        if crate::output::EMPTY_RECORDING.swap(false, std::sync::atomic::Ordering::SeqCst) && !explained {
+            self.fail(tr("No se guardó la grabación: no llegó ningún cuadro de video."));
+        }
         if let Some(e) = crate::output::CONVERT_ERROR.lock().unwrap().take() {
             self.fail(tf!("La grabación quedó guardada en FLV: no se pudo pasar al formato elegido ({}).", e));
+        }
+        if self.engine.encoder_failed() {
+            self.restart_encoder();
         }
         if self.last_stats.elapsed() >= Duration::from_secs(1) {
             self.stats = self.engine.stats();
@@ -3888,6 +3975,7 @@ pub fn run(go_live: bool) -> Result<()> {
             engine,
             theme,
             applied_layout: None,
+            encoder_restart: None,
             stats: Stats::default(),
             last_stats: Instant::now() - Duration::from_secs(5),
             selected: None,

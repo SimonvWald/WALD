@@ -188,7 +188,7 @@ fn run_cli(cli: Cli) -> Result<()> {
     engine.stats();
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(200));
-        if cli.duration.is_some_and(|d| started.elapsed() >= Duration::from_secs(d)) || engine.capture_failed() {
+        if cli.duration.is_some_and(|d| started.elapsed() >= Duration::from_secs(d)) || engine.capture_failed() || engine.encoder_failed() {
             break;
         }
         if last_print.elapsed() < Duration::from_secs(2) {

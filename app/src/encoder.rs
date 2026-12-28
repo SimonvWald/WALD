@@ -11,8 +11,9 @@ use crate::output::{Hub, Kind, Packet};
 use anyhow::{bail, Context, Result};
 use crossbeam_channel::Receiver;
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::core::{Interface, GUID, PWSTR};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Media::MediaFoundation::*;
@@ -152,12 +153,21 @@ impl VideoEncoder {
                 Vec::new()
             })
         };
+        // La placa ocupada por otro programa abre bien y después no entrega nada: con otra entrada
+        // de la misma lista pasa igual, así que no se vuelve a esperar.
+        let mut stuck: Option<String> = None;
         for (activate, name, own) in list {
+            if stuck.as_ref() == Some(&name) {
+                continue;
+            }
             match Self::open(gpu, &activate, &name, width, height, fps, bitrate_kbps, quality) {
                 Ok(e) => return Ok(e),
                 Err(e) => {
                     log::warn!("el encoder {name} (de la placa de la pantalla: {own}) no arrancó: {e:#}");
                     let _ = unsafe { activate.ShutdownObject() };
+                    if e.is::<Stuck>() {
+                        stuck = Some(name.clone());
+                    }
                     first.get_or_insert(e.context(format!("{name} en {}", gpu.name)));
                 }
             }
@@ -242,8 +252,57 @@ impl VideoEncoder {
         }
     }
 
+    /// Abre un encoder de la placa y comprueba que de verdad comprima. Lo que se usa después es uno
+    /// recién abierto, sin rastros de la prueba.
     #[allow(clippy::too_many_arguments)]
     fn open(gpu: &Gpu, activate: &IMFActivate, name: &str, width: u32, height: u32, fps: u32, bitrate_kbps: u32, quality: u32) -> Result<Self> {
+        let start = || Self::start(gpu, activate, name, width, height, fps, bitrate_kbps, quality);
+        // Para probar cómo responde WALD si la placa se frena en el medio.
+        if std::env::var_os("WALD_SIN_COMPROBAR").is_some() {
+            return start();
+        }
+        let at = Instant::now();
+        start()?.probe(gpu, width, height)?;
+        unsafe { activate.ShutdownObject().context("el encoder no se pudo cerrar después de la prueba")? };
+        let e = start()?;
+        log::debug!("{name}: probado en {} ms", at.elapsed().as_millis());
+        Ok(e)
+    }
+
+    /// Comprime cuadros negros hasta que sale el primero. Los tira.
+    fn probe(mut self, gpu: &Gpu, width: u32, height: u32) -> Result<()> {
+        self.primary = false;
+        let Mode::Hard { events, .. } = &self.mode else { return Ok(()) };
+        let nv12 = windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+        let tex = gfx::texture(&gpu.device, width, height, nv12, D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER, None)
+            .or_else(|_| gfx::texture(&gpu.device, width, height, nv12, D3D11_BIND_RENDER_TARGET, None))?;
+        let (hub, mut params) = (Hub::new(), None);
+        let (at, mut ts) = (Instant::now(), 0);
+        while params.is_none() {
+            match unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+                Ok(ev) => {
+                    let kind = unsafe { ev.GetType()? };
+                    if kind == METransformNeedInput.0 as u32 {
+                        self.input(&Frame { tex: tex.clone(), ts })?;
+                        ts += self.interval;
+                    } else if kind == METransformHaveOutput.0 as u32 {
+                        self.output(&mut params, &hub)?;
+                    }
+                }
+                Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
+                    if at.elapsed() > PROBE_WAIT {
+                        return Err(Stuck.into());
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => return Err(e).context("el encoder falló al probarlo"),
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start(gpu: &Gpu, activate: &IMFActivate, name: &str, width: u32, height: u32, fps: u32, bitrate_kbps: u32, quality: u32) -> Result<Self> {
         #[cfg(test)]
         if tests::FAIL.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
             Err(windows::core::Error::from(windows::Win32::Foundation::E_UNEXPECTED)).context("el encoder no se pudo abrir")?;
@@ -366,16 +425,19 @@ impl VideoEncoder {
                 return Ok(());
             }
         };
+        let watch = Watch::new(&self.mft, frames.clone());
         loop {
-            let event = unsafe { events.GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0))? };
+            let event = unsafe { events.GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)) }.map_err(|e| if watch.fired() { Stuck.into() } else { anyhow::Error::from(e) })?;
             let kind = unsafe { event.GetType()? };
             if kind == METransformNeedInput.0 as u32 {
                 let Ok(frame) = frames.recv() else { break };
                 self.input(&frame)?;
             } else if kind == METransformHaveOutput.0 as u32 {
                 self.output(&mut params, &hub)?;
+                watch.alive();
             }
         }
+        drop(watch);
         unsafe {
             let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
             let _ = self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
@@ -466,6 +528,69 @@ impl VideoEncoder {
         }
         hub.publish(Packet { kind: Kind::Video { key }, ts_ms: (ts / 10_000) as u32, body: flv::avc_frame(&nals, key) });
         Ok(true)
+    }
+}
+
+/// La placa abrió el encoder pero no entrega video.
+#[derive(Debug)]
+struct Stuck;
+
+impl std::fmt::Display for Stuck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("la placa no entrega video (puede que otro programa la esté usando para grabar o transmitir)")
+    }
+}
+impl std::error::Error for Stuck {}
+
+/// Cuánto se espera el primer cuadro al abrir. Con la placa libre sale en menos de una décima.
+const PROBE_WAIT: Duration = Duration::from_secs(3);
+/// Segundos seguidos sin que salga nada, habiendo cuadros para comprimir.
+const STALL_SECS: u32 = 6;
+
+/// Cierra el encoder si deja de entregar video. Sin esto, el hilo que lo atiende quedaría
+/// esperando para siempre, y WALD no se podría cerrar.
+struct Watch {
+    outputs: Arc<AtomicU64>,
+    fired: Arc<AtomicBool>,
+    _done: crossbeam_channel::Sender<()>,
+}
+
+impl Watch {
+    fn new(mft: &IMFTransform, frames: Receiver<Frame>) -> Self {
+        struct Handle(Option<IMFShutdown>);
+        unsafe impl Send for Handle {}
+        let handle = Handle(mft.cast().ok());
+        let (outputs, fired) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        let (done, wait) = crossbeam_channel::bounded(1);
+        let (o, f) = (outputs.clone(), fired.clone());
+        let _ = std::thread::Builder::new().name("vigia-encoder".into()).spawn(move || {
+            let handle = handle;
+            let (mut seen, mut still) = (0, 0);
+            // Cuenta segundos de a uno, y no la hora: si la PC se suspende, ese rato no cuenta.
+            while wait.recv_timeout(Duration::from_secs(1)) == Err(crossbeam_channel::RecvTimeoutError::Timeout) {
+                let n = o.load(Ordering::Relaxed);
+                // Sin cuadros esperando no es culpa de la placa, salvo que ya no vayan a llegar más.
+                let waiting = !frames.is_empty() || matches!(frames.try_recv(), Err(crossbeam_channel::TryRecvError::Disconnected));
+                still = if n == seen && waiting { still + 1 } else { 0 };
+                seen = n;
+                if still >= STALL_SECS {
+                    f.store(true, Ordering::SeqCst);
+                    if let Some(s) = &handle.0 {
+                        let _ = unsafe { s.Shutdown() };
+                    }
+                    return;
+                }
+            }
+        });
+        Self { outputs, fired, _done: done }
+    }
+
+    fn alive(&self) {
+        self.outputs.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn fired(&self) -> bool {
+        self.fired.load(Ordering::SeqCst)
     }
 }
 

@@ -442,8 +442,11 @@ impl Canvas {
             let opaque = o.src.opaque();
             quad.premul.set(o.src.premultiplied());
             quad.look.set(if matches!(item.source, Source::Camera { .. }) { item.look.shader() } else { None });
-            quad.draw_ex(&gpu.context, &self.rtv, self.w, self.h, srv, [x, y, x + iw, y + ih], uv, !opaque, opaque);
+            let key = if item.source.has_key() { item.look.chroma.map(|c| c.shader()) } else { None };
+            quad.key.set(key);
+            quad.draw_ex(&gpu.context, &self.rtv, self.w, self.h, srv, [x, y, x + iw, y + ih], uv, !opaque || key.is_some(), opaque);
             quad.look.set(None);
+            quad.key.set(None);
             // El puntero del mouse, encima de su pantalla y con la misma posición, escala y recorte.
             if let Some((srv, r)) = o.src.overlay() {
                 if let Some((rect, cuv)) = overlay_rect(r, [w, h], uv, [x, y, iw, ih]) {

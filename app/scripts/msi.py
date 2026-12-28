@@ -27,7 +27,8 @@ def tabla(n, cols, claves, filas):
     sql(f"CREATE TABLE `{n}` ({', '.join(f'`{a}` {b}' for a, b in c)} PRIMARY KEY {', '.join(f'`{a}`' for a, _ in c[:claves])})")
     for f in filas: sql(f"INSERT INTO `{n}` ({', '.join(f'`{a}`' for a, _ in c)}) VALUES ({', '.join('?' * len(c))})", *f)
 T, TN, I, IN, L = 'CHAR(72) NOT NULL', 'CHAR(255)', 'SHORT NOT NULL', 'SHORT', 'LONG NOT NULL'
-CAM = '{7B1C5A52-3F0E-4D7A-9B64-57414C440001}'  # la misma que en src/camara.rs
+# La misma que en src/camara.rs. En la prueba es otra, para no borrarle la cámara a un WALD de verdad.
+CAM = '{7B1C5A52-3F0E-4D7A-9B64-57414C440001}' if not P else '{7B1C5A52-3F0E-4D7A-9B64-57414C4400FF}'
 RUN = r'Software\Microsoft\Windows\CurrentVersion\Uninstall' + '\\' + N
 tabla('Property', [f'Property {T}', 'Value LONGCHAR NOT NULL LOCALIZABLE'], 1, dict(ProductCode='{' + str(uuid.uuid4()).upper() + '}', UpgradeCode=g('mejora'), ProductName=N, ProductVersion=ver, Manufacturer='WALD',
     ProductLanguage='3082', ALLUSERS='2', MSIINSTALLPERUSER='1', ARPPRODUCTICON='wald.ico', ARPURLINFOABOUT='https://simonvwald.github.io/WALD/', ARPNOMODIFY='1', ARPNOREPAIR='1', SecureCustomProperties='VIEJA;NUEVA', MSIRESTARTMANAGERCONTROL='0').items())

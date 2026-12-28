@@ -44,6 +44,19 @@ pub struct Look {
     pub gamma: f32,
 }
 
+/// Fondo de un color que el sombreador vuelve transparente (pantalla verde).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Key {
+    /// El color sin su luz (Cb y Cr, de -0,5 a 0,5).
+    pub chroma: [f32; 2],
+    /// Hasta qué distancia de ese color es todo fondo.
+    pub similarity: f32,
+    /// En cuánto más pasa de transparente a lleno.
+    pub smoothness: f32,
+    /// En cuánto más se le saca el tinte a lo que queda.
+    pub spill: f32,
+}
+
 pub struct Quad {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
@@ -55,13 +68,15 @@ pub struct Quad {
     pub premul: std::cell::Cell<bool>,
     /// Ajuste de imagen de la próxima textura (la cámara); None = tal cual.
     pub look: std::cell::Cell<Option<Look>>,
+    /// Fondo que se le quita a la próxima textura.
+    pub key: std::cell::Cell<Option<Key>>,
 }
 
 impl Quad {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         unsafe {
             let cbd = D3D11_BUFFER_DESC {
-                ByteWidth: 80,
+                ByteWidth: 112,
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
                 ..Default::default()
@@ -112,6 +127,7 @@ impl Quad {
                 raster: raster.unwrap(),
                 premul: std::cell::Cell::new(false),
                 look: std::cell::Cell::new(None),
+                key: std::cell::Cell::new(None),
             })
         }
     }
@@ -152,6 +168,8 @@ impl Quad {
         let (w, h) = (target_w as f32, target_h as f32);
         let look = self.look.get();
         let l = look.unwrap_or(Look { brightness: 0.0, contrast: 1.0, saturation: 1.0, warmth: 0.0, gamma: 1.0 });
+        let key = self.key.get();
+        let k = key.unwrap_or(Key { chroma: [0.0; 2], similarity: 0.0, smoothness: 1.0, spill: 1.0 });
         let cb = [
             rect[0] / w * 2.0 - 1.0,
             1.0 - rect[1] / h * 2.0,
@@ -171,6 +189,14 @@ impl Quad {
             l.warmth,
             l.gamma,
             0.0,
+            0.0,
+            0.0,
+            k.chroma[0],
+            k.chroma[1],
+            k.similarity,
+            k.smoothness.max(0.001),
+            k.spill.max(0.001),
+            if key.is_some() { 1.0 } else { 0.0 },
             0.0,
             0.0,
         ];
@@ -329,6 +355,56 @@ mod tests {
             let s = paint(c, CamLook { shadows: 60, ..base });
             assert!(s[0] - 60 > 20 && s[0] - 60 > s[2] - 150, "aclara más lo oscuro: {s:?}");
             assert!(paint([0, 0, 0], CamLook { shadows: 100, ..base })[1] <= 1, "el negro sigue negro");
+        }
+    }
+
+    /// Pantalla verde: lo verde deja ver lo de atrás, la piel y los grises quedan.
+    #[test]
+    fn pantalla_verde() {
+        use super::*;
+        use crate::scene::Chroma;
+        unsafe {
+            let (mut dev, mut ctx) = (None, None);
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, windows::Win32::Foundation::HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx)).unwrap();
+            let (dev, ctx) = (dev.unwrap(), ctx.unwrap());
+            let quad = Quad::new(&dev).unwrap();
+            // Fondo violeta (azul 200, verde 0, rojo 100): se ve donde la imagen queda transparente.
+            let paint = |rgb: [u8; 3], c: Option<Chroma>| -> [i32; 3] {
+                let src = texture(&dev, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, Some((&[rgb[2], rgb[1], rgb[0], 255], 4))).unwrap();
+                let dst = texture(&dev, 4, 4, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET, None).unwrap();
+                let rt = rtv(&dev, &dst).unwrap();
+                ctx.ClearRenderTargetView(&rt, &[100.0 / 255.0, 0.0, 200.0 / 255.0, 1.0]);
+                quad.key.set(c.map(|c| c.shader()));
+                quad.draw_ex(&ctx, &rt, 4, 4, &srv(&dev, &src).unwrap(), [0.0, 0.0, 4.0, 4.0], [0.0, 0.0, 1.0, 1.0], c.is_some(), true);
+                let mut d = D3D11_TEXTURE2D_DESC::default();
+                dst.GetDesc(&mut d);
+                (d.Usage, d.BindFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+                let mut st = None;
+                dev.CreateTexture2D(&d, None, Some(&mut st)).unwrap();
+                let st = st.unwrap();
+                ctx.CopyResource(&st, &dst);
+                let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+                ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+                let p = std::slice::from_raw_parts(m.pData as *const u8, 4);
+                let out = [p[2] as i32, p[1] as i32, p[0] as i32];
+                ctx.Unmap(&st, 0);
+                out
+            };
+            let near = |a: [i32; 3], b: [i32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 3);
+            let (back, green, blue) = ([100, 0, 200], Chroma::default(), Chroma { color: [0, 0, 255], ..Default::default() });
+            assert!(near(paint([0, 255, 0], None), [0, 255, 0]), "sin el ajuste queda igual");
+            // Verde puro, una tela bien iluminada y la misma tela en sombra.
+            for c in [[0, 255, 0], [70, 175, 75], [25, 95, 35]] {
+                let p = paint(c, Some(green));
+                assert!(near(p, back), "{c:?} tendría que ser fondo: {p:?}");
+            }
+            // Pieles, blanco, negro, gris y ropa de otros colores.
+            for c in [[224, 172, 140], [120, 75, 50], [250, 250, 250], [8, 8, 8], [128, 128, 128], [200, 30, 40], [40, 60, 160]] {
+                let p = paint(c, Some(green));
+                assert!(near(p, c.map(|v| v as i32)), "{c:?} se tendría que ver: {p:?}");
+            }
+            assert!(near(paint([20, 50, 220], Some(blue)), back), "pantalla azul");
+            assert!(near(paint([70, 175, 75], Some(blue)), [70, 175, 75]), "con azul, el verde queda");
         }
     }
 

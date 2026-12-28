@@ -41,6 +41,8 @@ pub const STATE_DONE: u8 = 3;
 
 /// Por qué no se pudo pasar la última grabación al formato elegido, para avisarlo en la ventana.
 pub static CONVERT_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// Terminó una grabación a la que no le llegó ningún cuadro: el archivo se borró.
+pub static EMPTY_RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// Por qué no se puede transmitir a un destino (0: no hay problema).
 pub const PROBLEM_CONNECT: u8 = 1;
@@ -352,7 +354,8 @@ pub fn spawn_recorder(hub: &Arc<Hub>, path: String, size: (u32, u32), audio: boo
         let free = (1..).map(|n| if n == 1 { format!("{b}.flv") } else { format!("{b}-{n}.flv") }).find(|f| !std::path::Path::new(f).exists());
         (free.unwrap(), path.clone())
     });
-    let mut file = FlvFile::create(convert.as_ref().map_or(&path, |(flv, _)| flv), audio)?;
+    let written = convert.as_ref().map_or(&path, |(flv, _)| flv).clone();
+    let mut file = FlvFile::create(&written, audio)?;
     let (rx, overflow, stats) = hub.add(format!("grabación {path}"));
     let st = stats.clone();
     let hub2 = hub.clone();
@@ -360,6 +363,7 @@ pub fn spawn_recorder(hub: &Arc<Hub>, path: String, size: (u32, u32), audio: boo
         st.state.store(STATE_LIVE, Ordering::Relaxed);
         let mut feeder = Feeder::new();
         let mut wrote_headers = (false, false, false);
+        let mut video = false;
         // Si la grabación empieza con la transmisión ya en marcha, los headers ya pasaron.
         let h = hub2.headers();
         let late: Vec<Arc<Packet>> = [h.meta, h.video, h.audio].into_iter().flatten().collect();
@@ -397,9 +401,17 @@ pub fn spawn_recorder(hub: &Arc<Hub>, path: String, size: (u32, u32), audio: boo
                 break;
             }
             st.bytes.fetch_add(p.body.len() as u64, Ordering::Relaxed);
+            video |= matches!(p.kind, Kind::Video { .. });
         }
         let _ = file.flush();
         drop(file);
+        if !video {
+            log::warn!("a la grabación no le llegó ningún cuadro: se borra {written}");
+            let _ = std::fs::remove_file(&written);
+            EMPTY_RECORDING.store(true, Ordering::SeqCst);
+            st.state.store(STATE_DONE, Ordering::Relaxed);
+            return;
+        }
         if let Some((flv, out)) = convert {
             match crate::mp4::from_flv(&flv, &out, size.0, size.1) {
                 Ok(()) => {

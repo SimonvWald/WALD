@@ -144,6 +144,11 @@ impl Source {
         }
     }
 
+    /// Se le puede quitar un fondo de color.
+    pub fn has_key(&self) -> bool {
+        matches!(self, Source::Camera { .. } | Source::Video { .. })
+    }
+
     pub fn kind_label(&self) -> &'static str {
         match self {
             Source::Monitor { .. } => tr("Pantalla"),
@@ -343,6 +348,44 @@ pub struct CamLook {
     pub saturation: i32,
     #[serde(rename = "calidez")]
     pub warmth: i32,
+    /// Pantalla verde. También sirve para los videos con fondo de un color.
+    #[serde(rename = "fondo", skip_serializing_if = "Option::is_none")]
+    pub chroma: Option<Chroma>,
+}
+
+/// Quitar el fondo de un color. Los tres ajustes van de 1 a 100.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chroma {
+    pub color: [u8; 3],
+    #[serde(rename = "alcance")]
+    pub similarity: i32,
+    #[serde(rename = "borde")]
+    pub smoothness: i32,
+    #[serde(rename = "reflejo")]
+    pub spill: i32,
+}
+
+impl Default for Chroma {
+    fn default() -> Self {
+        Self { color: Self::GREEN, similarity: 42, smoothness: 8, spill: 10 }
+    }
+}
+
+impl Chroma {
+    pub const GREEN: [u8; 3] = [0, 255, 0];
+    pub const BLUE: [u8; 3] = [0, 0, 255];
+
+    pub fn shader(&self) -> crate::gfx::Key {
+        let [r, g, b] = self.color.map(|v| v as f32 / 255.0);
+        let k = |v: i32| v.clamp(1, 100) as f32 / 100.0;
+        crate::gfx::Key {
+            chroma: [-0.100644 * r - 0.338572 * g + 0.439216 * b, 0.439216 * r - 0.398942 * g - 0.040274 * b],
+            similarity: k(self.similarity),
+            smoothness: k(self.smoothness),
+            spill: k(self.spill),
+        }
+    }
 }
 
 impl CamLook {
@@ -352,7 +395,7 @@ impl CamLook {
 
     /// Los números para la placa de video; None si no hay nada que cambiar.
     pub fn shader(&self) -> Option<crate::gfx::Look> {
-        if self.is_neutral() {
+        if (Self { chroma: None, ..*self }).is_neutral() {
             return None;
         }
         let k = |v: i32| v.clamp(-100, 100) as f32 / 100.0;
@@ -747,6 +790,13 @@ mod tests {
         let cam = |link: &str| Item { id: new_id(), name: "c".into(), source: Source::Camera { name: "c".into(), link: link.into() }, visible: true, locked: false, folder: None, rect: [0.0; 4], crop: [0.0; 4], vrect: None, look: CamLook::default() };
         let mut col = Collection::default();
         col.scenes[0].items.insert(0, cam("a"));
+        // Lo que se guardó antes de la pantalla verde se sigue leyendo, y no se agrega nada si no se usa.
+        let old: CamLook = serde_json::from_str(r#"{"brillo":20,"calidez":-10}"#).unwrap();
+        assert_eq!(old, CamLook { brightness: 20, warmth: -10, ..Default::default() });
+        assert!(!serde_json::to_string(&old).unwrap().contains("fondo"));
+        let key = CamLook { chroma: Some(Chroma { similarity: 55, ..Default::default() }), ..old };
+        assert_eq!(serde_json::from_str::<CamLook>(&serde_json::to_string(&key).unwrap()).unwrap(), key);
+        assert!(CamLook { chroma: key.chroma, ..Default::default() }.shader().is_none(), "la pantalla verde sola no toca los colores");
         let look = CamLook { brightness: 20, warmth: -10, ..Default::default() };
         col.set_look("camara:a", look);
         // Se guarda, y lo que se guardó con una versión anterior (sin el campo) se sigue leyendo.

@@ -212,10 +212,12 @@ impl Vivo {
         }
         // Avisos (clip guardado, micrófono silenciado…) arriba de la vista.
         if let Some((m, _, at)) = &self.message {
-            if at.elapsed() < Duration::from_secs(5) {
+            // Los avisos largos quedan más tiempo y en varios renglones.
+            if at.elapsed() < Duration::from_secs((m.chars().count() as u64 / 15).clamp(5, 12)) {
                 let p = ui.painter();
-                let g = p.layout_no_wrap(m.clone(), FontId::proportional(14.0), Color32::WHITE);
-                let r = Rect::from_center_size(Pos2::new(top.center().x, top.top() + 26.0), g.size() + Vec2::new(28.0, 14.0));
+                let g = p.layout(m.clone(), FontId::proportional(14.0), Color32::WHITE, (top.width() - 60.0).clamp(200.0, 680.0));
+                let size = g.size() + Vec2::new(28.0, 14.0);
+                let r = Rect::from_min_size(Pos2::new(top.center().x - size.x / 2.0, top.top() + 10.0), size);
                 p.rect_filled(r, rr(12.0), Color32::from_rgba_premultiplied(18, 20, 30, 225));
                 p.rect_stroke(r, rr(12.0), Stroke::new(1.0f32, t.accent.gamma_multiply(0.6)), egui::StrokeKind::Inside);
                 p.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
