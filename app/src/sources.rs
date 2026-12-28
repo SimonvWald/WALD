@@ -482,6 +482,8 @@ struct Stretched {
     height: u32,
     at: std::time::Instant,
     times: u32,
+    /// Windows cortaba la captura de la pantalla: no es que el juego esté quieto.
+    cut: bool,
 }
 
 /// Juegos con un anticheat estricto: a su ventana no se le cambia nada, solo se avisa.
@@ -490,16 +492,21 @@ fn hands_off(exe: &str) -> bool {
     crate::optim::is_protected(&e) || ["valorant", "league of legends", "leagueclient", "tftclient"].iter().any(|n| e.starts_with(n))
 }
 
+/// Si la ventana mide exactamente lo mismo que su pantalla, su rectángulo.
+fn fits_screen(hwnd: HWND) -> Option<RECT> {
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(hwnd, &mut r).ok()?;
+        let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() && m.rcMonitor == r).then_some(r)
+    }
+}
+
 /// Le suma a la ventana un píxel de alto, solo si mide exactamente lo mismo que su pantalla.
 /// Devuelve el alto que tenía.
 fn stretch(hwnd: HWND) -> Result<u32> {
     unsafe {
-        let mut r = RECT::default();
-        GetWindowRect(hwnd, &mut r)?;
-        let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() || m.rcMonitor != r {
-            bail!("la ventana no mide lo mismo que la pantalla");
-        }
+        let r = fits_screen(hwnd).context("la ventana no mide lo mismo que la pantalla")?;
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         SetWindowPos(hwnd, None, r.left, r.top, w, h + 1, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)?;
         Ok(h as u32)
@@ -628,7 +635,7 @@ impl WindowSource {
                 Ok(src) => self.full = Some(Full { src, since: now, changes: 0, active: false }),
                 Err(e) => {
                     log::debug!("pantalla completa de {}: {e:#}", self.exe);
-                    self.release_screen(hwnd);
+                    self.release_screen(hwnd, true);
                 }
             }
         }
@@ -637,7 +644,7 @@ impl WindowSource {
         // Un cambio de modo de pantalla la corta una vez; la pantalla exclusiva, siempre.
         if f.src.losses >= 3 && f.changes < 8 {
             self.full = None;
-            self.release_screen(hwnd);
+            self.release_screen(hwnd, true);
             return false;
         }
         if f.active {
@@ -650,7 +657,18 @@ impl WindowSource {
             return true;
         }
         if now - f.since > QUIET {
+            // Tampoco llegan imágenes de la pantalla. Según la placa, Windows la corta más lento o no
+            // avisa nada: no se distingue de un juego quieto, y sumarle el píxel no molesta.
+            let cut = f.src.losses > 0;
+            // Una ventana quieta pasa por acá cada 5 segundos: se anota solo la primera vez.
+            let level = if self.stretched.is_none() { log::Level::Info } else { log::Level::Debug };
+            log::log!(level, "{} no trae imágenes: {} cortes, {} cambios en la pantalla", self.exe, f.src.losses, f.changes);
             self.full = None;
+            if cut || (fits_screen(hwnd).is_some() && !hands_off(&self.exe)) {
+                self.release_screen(hwnd, cut);
+            } else if let Some(s) = &mut self.stretched {
+                s.cut = false;
+            }
         }
         false
     }
@@ -659,7 +677,7 @@ impl WindowSource {
 impl WindowSource {
     /// Saca al juego de la pantalla exclusiva (ver `Stretched`). Si vuelve a ponerse igual, prueba
     /// pocas veces y espaciado, para no pelearse con él.
-    fn release_screen(&mut self, hwnd: HWND) {
+    fn release_screen(&mut self, hwnd: HWND, cut: bool) {
         let now = std::time::Instant::now();
         let id = hwnd.0 as isize;
         let (times, before) = match &self.stretched {
@@ -670,7 +688,7 @@ impl WindowSource {
             _ => (1, 0),
         };
         if hands_off(&self.exe) {
-            self.stretched = Some(Stretched { hwnd: id, height: 0, at: now, times: 3 });
+            self.stretched = Some(Stretched { hwnd: id, height: 0, at: now, times: 3, cut });
             return;
         }
         let height = match stretch(hwnd) {
@@ -683,12 +701,17 @@ impl WindowSource {
                 before
             }
         };
-        self.stretched = Some(Stretched { hwnd: id, height, at: now, times });
+        self.stretched = Some(Stretched { hwnd: id, height, at: now, times, cut });
+        if times > 1 {
+            // Puede ser que el juego ya se haya soltado y la captura haya quedado muerta: se abre otra.
+            self.close();
+            self.retry_at = now;
+        }
     }
 
     /// Se probó sacarlo y no llegó ninguna imagen desde entonces.
     fn is_blocked(&self, hwnd: HWND) -> bool {
-        self.full.as_ref().is_none_or(|f| !f.active) && self.stretched.as_ref().is_some_and(|s| s.hwnd == hwnd.0 as isize && s.at.elapsed() > QUIET * 2 && self.last_frame < s.at)
+        self.full.as_ref().is_none_or(|f| !f.active) && self.stretched.as_ref().is_some_and(|s| s.cut && s.hwnd == hwnd.0 as isize && s.at.elapsed() > QUIET * 2 && self.last_frame < s.at + QUIET)
     }
 }
 

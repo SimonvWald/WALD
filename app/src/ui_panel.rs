@@ -331,6 +331,8 @@ impl Vivo {
                 };
                 let row = ui.horizontal(|ui| {
                     ui.set_min_height(40.0);
+                    // El nombre es texto: si se pudiera seleccionar, se quedaría con el clic derecho y el menú no abriría.
+                    ui.style_mut().interaction.selectable_labels = false;
                     let dim = if d.enabled { 1.0 } else { 0.45 };
                     match logo_img(ui.ctx(), &pname, 22.0, c.gamma_multiply(dim)) {
                         Some(img) => {

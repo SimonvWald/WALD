@@ -1,6 +1,6 @@
 [package]
 name = "wald-instalar"
-version = "1.0.12"
+version = "1.0.13"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Instalador de WALD: un solo archivo, sin pedir administrador."
