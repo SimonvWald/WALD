@@ -48,7 +48,7 @@ pub enum Source {
         #[serde(default, rename = "estilo")]
         style: TextStyle,
     },
-    /// Video de un archivo (mp4, mov, webm…), sin sonido.
+    /// Video de un archivo (mp4, mov, webm…). El sonido va aparte, en el mezclador (`AudioKind::of_video`).
     #[serde(rename = "video")]
     Video {
         path: String,
@@ -285,6 +285,24 @@ pub struct Item {
 }
 
 impl Item {
+    /// Lo que suele ir de fondo: tapa entero lo que tenga abajo. Un PNG no cuenta, porque puede ser
+    /// un marco transparente.
+    pub fn is_backdrop(&self) -> bool {
+        match &self.source {
+            Source::Monitor { .. } | Source::Window { .. } | Source::Color { .. } | Source::Video { .. } => true,
+            Source::Image { path } => {
+                let p = path.to_lowercase();
+                [".jpg", ".jpeg", ".bmp"].iter().any(|e| p.ends_with(e))
+            }
+            _ => false,
+        }
+    }
+
+    /// Ocupa casi todo el lienzo.
+    fn fills_canvas(&self) -> bool {
+        (self.rect[2] * self.rect[3]).abs() >= (BASE_W * BASE_H) as f32 * 0.7
+    }
+
     /// Cambia el tamaño de la página de un navegador: sigue en su lugar y con la misma escala.
     pub fn resize_page(&mut self, w: u32, h: u32) {
         let Source::Browser { width, height, .. } = &mut self.source else { return };
@@ -411,6 +429,22 @@ impl Scene {
     pub fn shown(&self, item: &Item) -> bool {
         item.visible && item.folder.and_then(|f| self.folder(f)).map_or(true, |f| f.visible)
     }
+
+    /// Agrega una fuente nueva en su capa. Un juego, una pantalla o un fondo entra por debajo de la
+    /// cámara, los textos y las alertas, pero encima de los fondos que ya había; el resto, arriba de
+    /// todo. Devuelve si quedó debajo de otra.
+    pub fn insert_new(&mut self, item: Item) -> bool {
+        let mut at = 0;
+        if item.is_backdrop() {
+            at = self.items.iter().position(|i| i.is_backdrop() && i.fills_canvas()).unwrap_or(self.items.len());
+            // Sin partir una carpeta al medio: las fuentes de una carpeta van siempre juntas.
+            while at > 0 && at < self.items.len() && self.items[at].folder.is_some() && self.items[at - 1].folder == self.items[at].folder {
+                at -= 1;
+            }
+        }
+        self.items.insert(at, item);
+        at > 0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -427,6 +461,22 @@ pub enum AudioKind {
     /// Solo el sonido de un programa (y sus procesos hijos), por nombre del ejecutable.
     #[serde(rename = "aplicacion")]
     App { exe: String },
+}
+
+impl AudioKind {
+    /// El sonido de un video de la escena. Se guarda como una aplicación llamada «video:RUTA» (un
+    /// ejecutable no puede tener dos puntos): así un WALD anterior abre igual las escenas.
+    pub fn of_video(path: &str) -> Self {
+        AudioKind::App { exe: format!("video:{path}") }
+    }
+
+    /// Ruta del video, si es el sonido de un video.
+    pub fn video(&self) -> Option<&str> {
+        match self {
+            AudioKind::App { exe } => exe.strip_prefix("video:"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -549,6 +599,13 @@ impl Collection {
         }
     }
 
+    /// Saca del mezclador el sonido de los videos que ya no están en ninguna escena.
+    pub fn drop_unused_video_audio(&mut self) {
+        let used = |p: &str| self.scenes.iter().flat_map(|s| &s.items).any(|i| matches!(&i.source, Source::Video { path, .. } if path == p));
+        let gone: Vec<u64> = self.audio.iter().filter(|a| a.kind.video().is_some_and(|p| !used(p))).map(|a| a.id).collect();
+        self.audio.retain(|a| !gone.contains(&a.id));
+    }
+
     /// Las cámaras recién agregadas toman los ajustes que ya tenían en otra escena.
     pub fn share_looks(&mut self) {
         let set: Vec<(String, CamLook)> = self.scenes.iter().flat_map(|s| &s.items).filter(|i| !i.look.is_neutral()).map(|i| (i.source.key(), i.look)).collect();
@@ -616,6 +673,58 @@ pub fn fit(w: u32, h: u32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn it(id: u64, source: Source, rect: [f32; 4], folder: Option<u64>) -> Item {
+        Item { id, name: id.to_string(), source, visible: true, locked: false, folder, rect, crop: [0.0; 4], vrect: None, look: Default::default() }
+    }
+
+    #[test]
+    fn el_juego_entra_debajo_de_lo_demas() {
+        const FULL: [f32; 4] = [0.0, 0.0, 1920.0, 1080.0];
+        let game = |id| it(id, Source::Window { exe: "juego.exe".into(), title: "J".into(), cursor: false }, FULL, None);
+        let cam = |id, f| it(id, Source::Camera { name: "c".into(), link: "x".into() }, [1400.0, 770.0, 480.0, 270.0], f);
+        let png = |id| it(id, Source::Image { path: "C:/marco.PNG".into() }, FULL, None);
+        let jpg = |id| it(id, Source::Image { path: "C:/fondo.JPG".into() }, FULL, None);
+        let ids = |s: &Scene| s.items.iter().map(|i| i.id).collect::<Vec<_>>();
+        let mut s = Scene::new("s");
+        s.items = vec![cam(1, None), png(2)];
+        // Primero la cámara y el marco, después el juego: queda debajo de los dos.
+        assert!(s.insert_new(game(3)));
+        assert_eq!(ids(&s), [1, 2, 3]);
+        // Otro juego: encima del anterior, debajo del resto.
+        assert!(s.insert_new(game(4)));
+        assert_eq!(ids(&s), [1, 2, 4, 3]);
+        // Una foto de fondo también; una cámara va arriba de todo.
+        s.insert_new(jpg(5));
+        assert!(!s.insert_new(cam(6, None)));
+        assert_eq!(ids(&s), [6, 1, 2, 5, 4, 3]);
+        // Con el fondo dentro de una carpeta, entra antes de la carpeta y no la parte.
+        s.items = vec![cam(1, None), cam(2, Some(9)), { let mut g = game(3); g.folder = Some(9); g }];
+        s.insert_new(game(4));
+        assert_eq!(ids(&s), [1, 4, 2, 3]);
+        // En una escena vacía no hay nada que tapar.
+        s.items.clear();
+        assert!(!s.insert_new(game(1)));
+    }
+
+    #[test]
+    fn sonido_de_un_video() {
+        let k = AudioKind::of_video("C:\\v\\espera.mp4");
+        assert_eq!(k.video(), Some("C:\\v\\espera.mp4"));
+        assert_eq!(AudioKind::App { exe: "Discord.exe".into() }.video(), None);
+        // Un WALD anterior lo lee como una aplicación que no está abierta.
+        assert!(serde_json::to_string(&k).unwrap().contains("\"tipo\":\"aplicacion\""));
+        let mut c = Collection::default();
+        let a = |id, kind| AudioSource { id, name: String::new(), kind, volume: 1.0, muted: false, fx: Default::default(), capture_card: false };
+        c.audio = vec![a(1, AudioKind::Desktop), a(2, k)];
+        c.scenes.push(Scene::new("otra"));
+        c.scenes.last_mut().unwrap().items.push(it(7, Source::Video { path: "C:\\v\\espera.mp4".into(), looped: true }, [0.0, 0.0, 1920.0, 1080.0], None));
+        c.drop_unused_video_audio();
+        assert_eq!(c.audio.len(), 2);
+        c.scenes.last_mut().unwrap().items.clear();
+        c.drop_unused_video_audio();
+        assert_eq!(c.audio.iter().map(|a| a.id).collect::<Vec<_>>(), [1]);
+    }
 
     #[test]
     fn tamano_de_pagina() {

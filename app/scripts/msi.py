@@ -27,6 +27,7 @@ def tabla(n, cols, claves, filas):
     sql(f"CREATE TABLE `{n}` ({', '.join(f'`{a}` {b}' for a, b in c)} PRIMARY KEY {', '.join(f'`{a}`' for a, _ in c[:claves])})")
     for f in filas: sql(f"INSERT INTO `{n}` ({', '.join(f'`{a}`' for a, _ in c)}) VALUES ({', '.join('?' * len(c))})", *f)
 T, TN, I, IN, L = 'CHAR(72) NOT NULL', 'CHAR(255)', 'SHORT NOT NULL', 'SHORT', 'LONG NOT NULL'
+CAM = '{7B1C5A52-3F0E-4D7A-9B64-57414C440001}'  # la misma que en src/camara.rs
 RUN = r'Software\Microsoft\Windows\CurrentVersion\Uninstall' + '\\' + N
 tabla('Property', [f'Property {T}', 'Value LONGCHAR NOT NULL LOCALIZABLE'], 1, dict(ProductCode='{' + str(uuid.uuid4()).upper() + '}', UpgradeCode=g('mejora'), ProductName=N, ProductVersion=ver, Manufacturer='WALD',
     ProductLanguage='3082', ALLUSERS='2', MSIINSTALLPERUSER='1', ARPPRODUCTICON='wald.ico', ARPURLINFOABOUT='https://simonvwald.github.io/WALD/', ARPNOMODIFY='1', ARPNOREPAIR='1', SecureCustomProperties='VIEJA;NUEVA', MSIRESTARTMANAGERCONTROL='0').items())
@@ -39,9 +40,12 @@ tabla('File', [f'File {T}', f'Component_ {T}', 'FileName CHAR(255) NOT NULL LOCA
 tabla('Media', [f'DiskId {I}', f'LastSequence {I}', 'DiskPrompt CHAR(64) LOCALIZABLE', 'Cabinet CHAR(255)', 'VolumeLabel CHAR(32)', 'Source CHAR(72)'], 1, [(1, 1, None, '#wald.cab', None, None)])
 tabla('Shortcut', [f'Shortcut {T}', f'Directory_ {T}', 'Name CHAR(128) NOT NULL LOCALIZABLE', f'Component_ {T}', f'Target {T}', 'Arguments CHAR(255)', 'Description CHAR(255) LOCALIZABLE', f'Hotkey {IN}', 'Icon_ CHAR(72)', f'IconIndex {IN}', f'ShowCmd {IN}', 'WkDir CHAR(72)'], 1,
     [(k, d, N if len(N) < 9 else f'WALDPR~1|{N}', 'Programa', '[INSTALLDIR]WALD.exe', None, 'Estudio para transmitir en vivo', None, None, None, 1, 'INSTALLDIR') for k, d in (('sEsc', 'DesktopFolder'), ('sMenu', 'ProgramMenuFolder'))])
-tabla('Registry', [f'Registry {T}', f'Root {I}', 'Key CHAR(255) NOT NULL LOCALIZABLE', 'Name CHAR(255) LOCALIZABLE', 'Value LONGCHAR LOCALIZABLE', f'Component_ {T}'], 1, [('rInst', 1, rf'Software\{N}', 'Carpeta', '[INSTALLDIR]', 'Programa')])
+tabla('Registry', [f'Registry {T}', f'Root {I}', 'Key CHAR(255) NOT NULL LOCALIZABLE', 'Name CHAR(255) LOCALIZABLE', 'Value LONGCHAR LOCALIZABLE', f'Component_ {T}'], 1, [('rInst', 1, rf'Software\{N}', 'Carpeta', '[INSTALLDIR]', 'Programa'),
+    # La cámara virtual la anota WALD la primera vez que se prende; con «-», al desinstalar se borra.
+    ('rCam', 1, rf'Software\Classes\CLSID\{CAM}', '-', None, 'Programa'), ('rCamLista', 1, rf'Software\Classes\CLSID\{{860BB310-5D01-11D0-BD3B-00A0C911CE86}}\Instance\{CAM}', '-', None, 'Programa')])
 # Si había un WALD puesto con el instalador anterior, queda este en su lugar: se saca solo su desinstalador y su entrada en Windows.
-tabla('RemoveFile', [f'FileKey {T}', f'Component_ {T}', 'FileName CHAR(255) LOCALIZABLE', f'DirProperty {T}', f'InstallMode {I}'], 1, [('xDesinst', 'Programa', 'DESINS~1.EXE|Desinstalar WALD.exe', 'INSTALLDIR', 1), ('xCarpeta', 'Programa', None, 'INSTALLDIR', 2)])
+tabla('RemoveFile', [f'FileKey {T}', f'Component_ {T}', 'FileName CHAR(255) LOCALIZABLE', f'DirProperty {T}', f'InstallMode {I}'], 1, [('xDesinst', 'Programa', 'DESINS~1.EXE|Desinstalar WALD.exe', 'INSTALLDIR', 1), ('xCarpeta', 'Programa', None, 'INSTALLDIR', 2),
+    ('xCam', 'Programa', 'WALDCA~1.DLL|WALD-camara.dll', 'INSTALLDIR', 2), ('xCamAnt', 'Programa', 'WALDCA~1.ANT|WALD-camara.anterior', 'INSTALLDIR', 2)])
 tabla('RemoveRegistry', [f'RemoveRegistry {T}', f'Root {I}', 'Key CHAR(255) NOT NULL LOCALIZABLE', 'Name CHAR(255) LOCALIZABLE', f'Component_ {T}'], 1, [('xClave', 1, RUN, '-', 'Programa')])
 tabla('Upgrade', ['UpgradeCode CHAR(38) NOT NULL', 'VersionMin CHAR(20)', 'VersionMax CHAR(20)', 'Language CHAR(255)', f'Attributes {L}', 'Remove CHAR(255)', f'ActionProperty {T}'], 5, [(g('mejora'), '0.0.1', ver, None, 256 | 512, None, 'VIEJA'), (g('mejora'), ver, None, None, 2, None, 'NUEVA')])
 tabla('CustomAction', [f'Action {T}', f'Type {I}', 'Source CHAR(72)', 'Target CHAR(255)'], 1, [('YaHayNueva', 19, None, 'Ya hay una version mas nueva de WALD instalada.'), ('AbrirWALD', 210, 'WALD.exe', None)])

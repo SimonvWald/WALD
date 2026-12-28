@@ -852,5 +852,18 @@
 "Pantalla completa": "Весь экран",
 "A medida:": "Свой размер:",
 "Aplicar (la página se vuelve a cargar)": "Применить (страница перезагрузится)",
-"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla": "Потяните за квадратик, чтобы изменить размер, или за середину, чтобы переместить"
+"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla": "Потяните за квадратик, чтобы изменить размер, или за середину, чтобы переместить",
+"«{}» quedó debajo de las otras fuentes, así no las tapa. Para cambiar el orden, arrastrala en la lista": "«{}» добавлен под остальные источники, чтобы их не закрывать. Чтобы изменить порядок, перетащите его в списке",
+"Con sonido": "Со звуком",
+"Este video no tiene sonido.": "В этом видео нет звука.",
+"El formato más seguro es .mp4.": "Самый надёжный формат — .mp4.",
+"Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.": "Звук слышен в эфире и в записи, пока видео на экране. В ваших колонках его нет: смотрите на индикатор микшера.",
+"🎥  Cámara virtual": "🎥  Виртуальная камера",
+"🎥  Cámara prendida": "🎥  Камера вкл.",
+"🎥  Cámara en uso": "🎥  Камера занята",
+"En Discord o Zoom elegí la cámara «WALD». Clic para apagarla": "В Discord или Zoom выберите камеру «WALD». Нажмите, чтобы выключить",
+"Usá tu escena como cámara en Discord, Zoom y otros programas": "Используйте сцену как камеру в Discord, Zoom и других программах",
+"Cámara virtual apagada": "Виртуальная камера выключена",
+"Cámara virtual prendida: en Discord o Zoom elegí la cámara «WALD». Si no aparece, cerrá y volvé a abrir ese programa.": "Виртуальная камера включена: в Discord или Zoom выберите камеру «WALD». Если её нет в списке, перезапустите программу.",
+"No se pudo prender la cámara virtual: {}": "Не удалось включить виртуальную камеру: {}"
 }

@@ -9,6 +9,7 @@ use crate::capture;
 use crate::config::{self, Destination, Settings};
 use crate::engine::{self, Engine, Stats};
 use crate::host::{self, App, HostInfo};
+use crate::media;
 use crate::output;
 use crate::scene::{self, AudioKind, AudioSource, Collection, Folder, Item, Scene, Source, BASE_H, BASE_W};
 use crate::sources;
@@ -256,7 +257,98 @@ struct AddDialog {
     text: scene::TextStyle,
     video: String,
     looped: bool,
+    /// El video elegido tiene sonido, y si se agrega al mezclador.
+    has_sound: bool,
+    sound: bool,
 }
+
+/// Algo de la lista de fuentes que se puede arrastrar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Row {
+    Item(u64),
+    Folder(u64),
+}
+
+/// Un renglón dibujado de la lista de fuentes: qué es, en qué carpeta está y entre qué alturas.
+#[derive(Clone, Copy, Debug)]
+struct RowAt {
+    row: Row,
+    folder: Option<u64>,
+    top: f32,
+    bottom: f32,
+}
+
+/// Dónde cae lo que se arrastra: en qué carpeta y antes de qué (None = al final).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Slot {
+    folder: Option<u64>,
+    before: Option<Row>,
+}
+
+/// Dónde caería `drag` si se suelta a la altura `y`, y la altura de la línea que lo muestra.
+fn drop_at(rows: &[RowAt], drag: Row, y: f32) -> Option<(Slot, f32)> {
+    let last = rows.last()?;
+    if let Row::Folder(_) = drag {
+        // Una carpeta va entera antes o después de otra carpeta o de una fuente suelta.
+        let block = |r: &RowAt| r.folder.map_or(r.row, Row::Folder);
+        let i = rows.iter().position(|r| y < r.bottom).unwrap_or(rows.len() - 1);
+        let key = block(&rows[i]);
+        let (first, end) = (rows.iter().position(|r| block(r) == key)?, rows.iter().rposition(|r| block(r) == key)?);
+        let (top, bottom) = (rows[first].top, rows[end].bottom);
+        return Some(if y < (top + bottom) / 2.0 { (Slot { folder: None, before: Some(key) }, top) } else { (Slot { folder: None, before: rows.get(end + 1).map(block) }, bottom) });
+    }
+    // Debajo de todo: al final, fuera de las carpetas.
+    if y >= last.bottom {
+        return Some((Slot { folder: None, before: None }, last.bottom));
+    }
+    let i = rows.iter().position(|r| y < r.bottom)?;
+    let (r, next) = (rows[i], rows.get(i + 1));
+    if y < (r.top + r.bottom) / 2.0 {
+        return Some((Slot { folder: r.folder, before: Some(r.row) }, r.top));
+    }
+    // La mitad de abajo de una carpeta es entrar en ella; la de una fuente, quedar después.
+    let folder = if let Row::Folder(f) = r.row { Some(f) } else { r.folder };
+    let before = next.filter(|n| folder.is_none() || n.folder == folder).map(|n| n.row);
+    Some((Slot { folder, before }, r.bottom))
+}
+
+/// Los bloques de la lista con `drag` puesto en su lugar nuevo; None si queda donde estaba.
+fn reorder(mut blocks: Vec<(Option<u64>, Vec<usize>)>, items: &[Item], drag: Row, to: Slot) -> Option<Vec<(Option<u64>, Vec<usize>)>> {
+    if to.before == Some(drag) {
+        return None;
+    }
+    let index = |id: u64| items.iter().position(|i| i.id == id);
+    let moved = match drag {
+        Row::Folder(f) => blocks.remove(blocks.iter().position(|b| b.0 == Some(f))?),
+        Row::Item(id) => {
+            let n = index(id)?;
+            for b in &mut blocks {
+                b.1.retain(|&i| i != n);
+            }
+            blocks.retain(|b| b.0.is_some() || !b.1.is_empty());
+            if let Some(f) = to.folder {
+                let b = blocks.iter_mut().find(|b| b.0 == Some(f))?;
+                let at = match to.before {
+                    Some(Row::Item(before)) => b.1.iter().position(|&i| Some(i) == index(before))?,
+                    _ => b.1.len(),
+                };
+                b.1.insert(at, n);
+                return Some(blocks);
+            }
+            (None, vec![n])
+        }
+    };
+    let at = match to.before {
+        Some(Row::Item(before)) => blocks.iter().position(|b| b.0.is_none() && b.1.first().copied() == index(before))?,
+        Some(Row::Folder(f)) => blocks.iter().position(|b| b.0 == Some(f))?,
+        None => blocks.len(),
+    };
+    blocks.insert(at, moved);
+    Some(blocks)
+}
+
+/// Qué pasa con el sonido de un video de la escena.
+const VIDEO_SOUND_NOTE: &str = "Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.";
 
 /// Aviso cuando la placa no puede comprimir el video.
 const SOFT_NOTE: &str = "Tu placa de video no puede comprimir, así que lo hace el procesador. Si va a los saltos, bajá a 720p y 30 fps en Ajustes.";
@@ -426,6 +518,8 @@ struct Vivo {
     apps: (Instant, Vec<String>),
     mics: (Instant, Vec<audio::MicDevice>),
     pending_fit: HashSet<u64>,
+    /// Lo que se está arrastrando en la lista de fuentes.
+    dragging: Option<Row>,
     /// Textos que cambiaron de tamaño: se mantiene su escala y su lugar.
     text_scale: HashMap<u64, f32>,
     /// La vista previa va más lenta a propósito (WALD atrás y sin transmitir).
@@ -526,6 +620,7 @@ impl Vivo {
     // ----- Sincronización con el motor -----
 
     fn changed(&mut self) {
+        self.col.drop_unused_video_audio();
         self.engine.video.set_scene(self.col.scene());
         *self.engine.audio.sources.lock().unwrap() = std::sync::Arc::new(self.col.audio.clone());
         self.dirty.get_or_insert_with(Instant::now);
@@ -938,7 +1033,7 @@ impl Vivo {
         };
         let camera = (!self.cameras.is_empty()).then_some(0);
         let name = if kind == AddKind::Camera { self.cameras.first().map_or(name.to_string(), |c| c.name.clone()) } else { name.to_string() };
-        self.add = Some(AddDialog { kind, name, monitor: capture::primary_monitor(), window: None, cursor: true, camera, image: String::new(), color: [40, 40, 48, 255], url: String::new(), size: scene::page_size_for(""), size_auto: true, text: Default::default(), video: String::new(), looped: true });
+        self.add = Some(AddDialog { kind, name, monitor: capture::primary_monitor(), window: None, cursor: true, camera, image: String::new(), color: [40, 40, 48, 255], url: String::new(), size: scene::page_size_for(""), size_auto: true, text: Default::default(), video: String::new(), looped: true, has_sound: false, sound: true });
     }
 
     fn insert_item(&mut self, name: String, source: Source) {
@@ -948,9 +1043,11 @@ impl Vivo {
             _ => [0.0, 0.0, BASE_W as f32, BASE_H as f32],
         };
         let id = scene::new_id();
-        // Si hay una carpeta seleccionada... se agrega arriba de todo (como en los programas conocidos).
         let item = Item { id, name, source, visible: true, locked: false, folder: None, rect, crop: [0.0; 4], vrect: None, look: Default::default() };
-        self.col.scene_mut().items.insert(0, item);
+        let label = item.name.clone();
+        if self.col.scene_mut().insert_new(item) {
+            self.info(tf!("«{}» quedó debajo de las otras fuentes, así no las tapa. Para cambiar el orden, arrastrala en la lista", label));
+        }
         self.col.share_looks();
         self.pending_fit.insert(id);
         self.selected = Some(id);
@@ -1044,6 +1141,56 @@ impl Vivo {
         }
         s.folders.sort_by_key(|f| order.iter().position(|o| *o == f.id).unwrap_or(usize::MAX));
         self.changed();
+    }
+
+    /// Suelta en su lugar nuevo lo que se arrastró en la lista.
+    fn drop_row(&mut self, drag: Row, to: Slot) {
+        let scene = self.col.scene();
+        let Some(blocks) = reorder(Self::blocks(scene), &scene.items, drag, to) else { return };
+        if let Row::Item(id) = drag {
+            if let Some(it) = self.item_mut(id) {
+                it.folder = to.folder;
+            }
+        }
+        self.rebuild(blocks);
+    }
+
+    /// Mientras se arrastra: la línea de dónde cae, el nombre junto al mouse y el desplazamiento de
+    /// la lista cerca de los bordes. Al soltar, lo acomoda. Con Esc se cancela.
+    fn drag_rows(&mut self, ui: &mut Ui, rows: &[RowAt]) {
+        let Some(drag) = self.dragging else { return };
+        let (pos, down, esc) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down(), i.key_pressed(egui::Key::Escape)));
+        let clip = ui.clip_rect();
+        // Muy lejos de la lista no se mueve nada.
+        let target = pos.filter(|p| clip.expand(40.0).contains(*p)).and_then(|p| drop_at(rows, drag, p.y));
+        if esc || !down {
+            self.dragging = None;
+            if let (false, Some((to, _))) = (esc, target) {
+                self.drop_row(drag, to);
+            }
+            return;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let Some(p) = pos else { return };
+        if let Some((to, y)) = target {
+            let x = ui.max_rect().left() + if to.folder.is_some() { 24.0 } else { 2.0 };
+            let line = Rect::from_min_max(Pos2::new(x, y), Pos2::new(ui.max_rect().right() - 4.0, y + 3.0));
+            ui.painter().rect_filled(line, rr(1.5), self.theme.accent);
+        }
+        let name = match drag {
+            Row::Item(id) => self.item(id).map(|i| format!("{}  {}", i.source.icon(), i.name)),
+            Row::Folder(id) => self.col.scene().folder(id).map(|f| format!("🗀  {}", f.name)),
+        };
+        let paint = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("arrastre")));
+        let galley = paint.layout_no_wrap(short(&name.unwrap_or_default(), 32), TextStyle::Body.resolve(ui.style()), ui.visuals().strong_text_color());
+        let at = Rect::from_min_size(p + Vec2::new(14.0, 6.0), galley.size() + Vec2::new(16.0, 8.0));
+        paint.rect_filled(at, rr(4.0), ui.visuals().selection.bg_fill);
+        paint.galley(at.min + Vec2::new(8.0, 4.0), galley, Color32::WHITE);
+        let push = if p.y < clip.top() + 18.0 { 5.0 } else if p.y > clip.bottom() - 18.0 { -5.0 } else { 0.0 };
+        if push != 0.0 {
+            ui.scroll_with_delta(Vec2::new(0.0, push));
+        }
+        ui.ctx().request_repaint();
     }
 
     /// Sube (-1) o baja (+1) una fuente dentro de su grupo, o un bloque entero.
@@ -1158,6 +1305,19 @@ impl Vivo {
         let devices = self.mic_list_now();
         fix_capture_cards(&mut self.col, &devices);
         self.changed();
+    }
+
+    /// Pone o saca del mezclador el sonido de un video de la escena.
+    fn set_video_sound(&mut self, name: &str, path: &str, on: bool) {
+        let kind = AudioKind::of_video(path);
+        if !on {
+            self.col.audio.retain(|a| a.kind != kind);
+            self.changed();
+        } else if !media::has_sound(path) {
+            self.info(tr("Este video no tiene sonido."));
+        } else if !self.col.audio.iter().any(|a| a.kind == kind) {
+            self.add_audio(name.to_string(), kind);
+        }
     }
 
     /// Micrófonos conectados, mirados recién.
@@ -1727,7 +1887,7 @@ impl Vivo {
         }
     }
 
-    fn item_row(&mut self, ui: &mut Ui, idx: usize, indent: bool, act: &mut Vec<(u64, u8, Option<u64>)>) {
+    fn item_row(&mut self, ui: &mut Ui, idx: usize, indent: bool, act: &mut Vec<(u64, u8, Option<u64>)>, rows: &mut Vec<RowAt>) {
         let t = self.theme;
         let it = self.col.scene().items[idx].clone();
         let sel = self.selected == Some(it.id);
@@ -1754,7 +1914,12 @@ impl Vivo {
             if !self.col.scene().shown(&it) {
                 text = text.color(t.weak);
             }
-            let r = row_button(ui, w, text, sel);
+            let r = row_button(ui, w, text, sel).interact(Sense::click_and_drag());
+            rows.push(RowAt { row: Row::Item(it.id), folder: if indent { it.folder } else { None }, top: r.rect.top(), bottom: r.rect.bottom() + ui.spacing().item_spacing.y });
+            if r.drag_started() {
+                self.dragging = Some(Row::Item(it.id));
+                act.push((it.id, 0, None));
+            }
             let r = match &err {
                 Some(e) => r.on_hover_text(format!("⚠ {e}")),
                 None => r.on_hover_text(it.source.kind_label()),
@@ -1835,6 +2000,7 @@ impl Vivo {
         let list_h = (ui.available_height() - footer).max(40.0);
         let mut act: Vec<(u64, u8, Option<u64>)> = Vec::new();
         let mut fact: Vec<(u64, u8)> = Vec::new();
+        let mut rows: Vec<RowAt> = Vec::new();
         egui::ScrollArea::vertical().id_salt("fuentes").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
             if self.col.scene().items.is_empty() && self.col.scene().folders.is_empty() {
                 ui.add_space(8.0);
@@ -1842,7 +2008,7 @@ impl Vivo {
             }
             for (folder, idx) in Self::blocks(self.col.scene()) {
                 match folder {
-                    None => self.item_row(ui, idx[0], false, &mut act),
+                    None => self.item_row(ui, idx[0], false, &mut act, &mut rows),
                     Some(fid) => {
                         let Some(f) = self.col.scene().folder(fid).cloned() else { continue };
                         ui.horizontal(|ui| {
@@ -1867,7 +2033,11 @@ impl Vivo {
                             if !f.visible {
                                 text = text.color(t.weak);
                             }
-                            let r = row_button(ui, w, text, false);
+                            let r = row_button(ui, w, text, false).interact(Sense::click_and_drag());
+                            rows.push(RowAt { row: Row::Folder(fid), folder: None, top: r.rect.top(), bottom: r.rect.bottom() + ui.spacing().item_spacing.y });
+                            if r.drag_started() {
+                                self.dragging = Some(Row::Folder(fid));
+                            }
                             if r.clicked() {
                                 fact.push((fid, 0));
                             }
@@ -1906,12 +2076,13 @@ impl Vivo {
                                 });
                             }
                             for i in idx {
-                                self.item_row(ui, i, true, &mut act);
+                                self.item_row(ui, i, true, &mut act, &mut rows);
                             }
                         }
                     }
                 }
             }
+            self.drag_rows(ui, &rows);
         });
         ui.horizontal(|ui| {
             ui.menu_button(RichText::new("+").size(15.0), |ui| self.add_menu(ui)).response.on_hover_text(tr("Agregar fuente o carpeta"));
@@ -2038,6 +2209,7 @@ impl Vivo {
                 let db = self.engine.audio.level(a.id);
                 ui.horizontal(|ui| {
                     let icon = match a.kind {
+                        _ if a.kind.video().is_some() => "🎞",
                         AudioKind::Mic { .. } => "🎤",
                         AudioKind::Desktop => "🔈",
                         AudioKind::App { .. } => "🎮",
@@ -2057,6 +2229,7 @@ impl Vivo {
                     }
                     let r = ui.label(RichText::new(format!("{icon}  {}", a.name)).strong());
                     let tip = match &a.kind {
+                        k if k.video().is_some() => tr(VIDEO_SOUND_NOTE).to_string(),
                         AudioKind::App { exe } => tf!("Solo el sonido de {}", exe),
                         AudioKind::Mic { device } => tf!("Usa: {}", mic_names.get(device).cloned().unwrap_or_default()),
                         AudioKind::Desktop => tr("Todo lo que suena en la computadora").into(),
@@ -2219,6 +2392,7 @@ impl Vivo {
         if ui.add(b).clicked() {
             self.toggle_record();
         }
+        self.vcam_button(ui, Vec2::new(w, 28.0), true);
         if ui.add(egui::Button::new(tr("Ajustes")).min_size(Vec2::new(w, 28.0))).clicked() {
             self.open_settings(0);
         }
@@ -2233,6 +2407,53 @@ impl Vivo {
                     windows::Win32::Foundation::WPARAM(0),
                     windows::Win32::Foundation::LPARAM(0),
                 );
+            }
+        }
+    }
+
+    /// Prende y apaga la cámara virtual. Sin lugar para el texto, queda solo el dibujo.
+    fn vcam_button(&mut self, ui: &mut Ui, size: Vec2, full: bool) {
+        let t = self.theme;
+        let on = self.engine.video.vcam.lock().unwrap().is_some();
+        let used = on && self.engine.video.vcam_watched.load(std::sync::atomic::Ordering::Relaxed);
+        let label = match (full, on, used) {
+            (false, ..) => "🎥",
+            (_, false, _) => tr("🎥  Cámara virtual"),
+            (_, _, false) => tr("🎥  Cámara prendida"),
+            (_, _, true) => tr("🎥  Cámara en uso"),
+        };
+        let b = egui::Button::new(RichText::new(label).size(14.0).color(if on { t.accent } else { t.text }))
+            .fill(if on { t.accent.gamma_multiply(0.18) } else { t.widget })
+            .corner_radius(rr(10.0))
+            .min_size(size);
+        let tip = if on { tr("En Discord o Zoom elegí la cámara «WALD». Clic para apagarla") } else { tr("Usá tu escena como cámara en Discord, Zoom y otros programas") };
+        if ui.add(b).on_hover_text(tip).clicked() {
+            self.toggle_vcam();
+        }
+    }
+
+    fn toggle_vcam(&mut self) {
+        let mut slot = self.engine.video.vcam.lock().unwrap();
+        if let Some(c) = slot.take() {
+            c.off();
+            drop(slot);
+            self.info(tr("Cámara virtual apagada"));
+            return;
+        }
+        let r = crate::camara::install().and_then(|()| Ok(crate::camara::Shared::open()?));
+        match r {
+            Ok(c) => {
+                *slot = Some(c);
+                drop(slot);
+                if !self.settings.vcam_used {
+                    self.settings.vcam_used = true;
+                    let _ = self.settings.save();
+                }
+                self.info(tr("Cámara virtual prendida: en Discord o Zoom elegí la cámara «WALD». Si no aparece, cerrá y volvé a abrir ese programa."));
+            }
+            Err(e) => {
+                drop(slot);
+                self.fail(tf!("No se pudo prender la cámara virtual: {}", format!("{:#}", e)));
             }
         }
     }
@@ -2636,13 +2857,20 @@ impl Vivo {
                                 if d.name == tr("Video") {
                                     d.name = std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(d.name.clone());
                                 }
+                                d.has_sound = media::has_sound(&p);
                                 d.video = p;
                             }
                         }
                         ui.label(if d.video.is_empty() { "(ninguno)".to_string() } else { short(&d.video, 50) });
                     });
                     ui.checkbox(&mut d.looped, tr("Repetir sin parar"));
-                    ui.label(RichText::new(tr("Se ve sin sonido (para fondos y overlays animados). El más seguro es .mp4.")).size(12.0).color(self.theme.weak));
+                    if d.has_sound {
+                        ui.checkbox(&mut d.sound, tr("Con sonido"));
+                        ui.label(RichText::new(tr(VIDEO_SOUND_NOTE)).size(12.0).color(self.theme.weak));
+                    } else if !d.video.is_empty() {
+                        ui.label(RichText::new(tr("Este video no tiene sonido.")).size(12.0).color(self.theme.weak));
+                    }
+                    ui.label(RichText::new(tr("El formato más seguro es .mp4.")).size(12.0).color(self.theme.weak));
                 }
                 AddKind::Text => {
                     text_style_editor(ui, &mut d.text, &self.theme);
@@ -2712,7 +2940,11 @@ impl Vivo {
                 AddKind::Video => Some(Source::Video { path: d.video.clone(), looped: d.looped }),
             };
             if let Some(s) = src {
-                self.insert_item(name, s);
+                let sound = matches!(d.kind, AddKind::Video) && d.has_sound && d.sound;
+                self.insert_item(name.clone(), s);
+                if sound {
+                    self.set_video_sound(&name, &d.video, true);
+                }
             }
         } else if open {
             self.add = Some(d);
@@ -2730,6 +2962,8 @@ impl Vivo {
         let mut open = true;
         let mut action = 0;
         let mut new_page = None;
+        let mut video_sound = None;
+        let old_video = if let Source::Video { path, .. } = &it.source { Some(path.clone()) } else { None };
         let before = format!("{:?}", (&it.rect, &it.crop, &it.source, &it.name, &it.look));
         egui::Window::new(tf!("Propiedades — {}", it.name)).id(Id::new("props")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             egui::Grid::new("props_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -2779,6 +3013,12 @@ impl Vivo {
                         ui.end_row();
                         ui.label("");
                         ui.checkbox(looped, tr("Repetir sin parar"));
+                        ui.end_row();
+                        ui.label("");
+                        let mut on = self.col.audio.iter().any(|a| a.kind.video() == Some(path.as_str()));
+                        if ui.checkbox(&mut on, tr("Con sonido")).on_hover_text(tr(VIDEO_SOUND_NOTE)).changed() {
+                            video_sound = Some((path.clone(), on));
+                        }
                         ui.end_row();
                     }
                     Source::Text { style } => {
@@ -2867,6 +3107,18 @@ impl Vivo {
         });
         if let Some((w, h)) = new_page {
             it.resize_page(w, h);
+        }
+        // Al cambiar el archivo, el sonido sigue al video nuevo con el mismo volumen.
+        if let (Some(old), Source::Video { path, .. }) = (&old_video, &it.source) {
+            let taken = self.col.audio.iter().any(|a| a.kind.video() == Some(path.as_str()));
+            if old != path && !taken && media::has_sound(path) {
+                if let Some(a) = self.col.audio.iter_mut().find(|a| a.kind.video() == Some(old.as_str())) {
+                    a.kind = AudioKind::of_video(path);
+                }
+            }
+        }
+        if let Some((path, on)) = video_sound {
+            self.set_video_sound(&it.name, &path, on);
         }
         let had_gif = matches!(self.item(id).map(|i| &i.source), Some(Source::Alerts { style }) if style.has_gif());
         let has_gif = matches!(&it.source, Source::Alerts { style } if style.has_gif());
@@ -3496,9 +3748,9 @@ impl Vivo {
         // Mientras jugás (WALD en segundo plano) la interfaz se redibuja poco, y si además el juego
         // la tapa no se dibuja nada: menos trabajo para la GPU que comparte con el juego.
         let focused = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == self.hwnd;
-        let busy = self.engine.is_live() || self.engine.is_recording();
-        host.frame_ms = if focused { 33 } else { 250 };
         let video = &self.engine.video;
+        let busy = self.engine.is_live() || self.engine.is_recording() || video.vcam_watched.load(std::sync::atomic::Ordering::Relaxed);
+        host.frame_ms = if focused { 33 } else { 250 };
         video.watching.store(!host.hidden, std::sync::atomic::Ordering::Relaxed);
         video.idle_fps.store(if host.hidden { 5 } else if focused || busy { 30 } else { 10 }, std::sync::atomic::Ordering::Relaxed);
         self.preview_saving = !focused && !busy;
@@ -3599,6 +3851,14 @@ pub fn run(go_live: bool) -> Result<()> {
     if fix_capture_cards(&mut col, &audio::microphones()) {
         col.save();
     }
+    // Una actualización con el instalador borra la cámara virtual: a quien la usa se le vuelve a poner.
+    if settings.vcam_used {
+        std::thread::spawn(|| {
+            if let Err(e) = crate::camara::install() {
+                log::warn!("cámara virtual: {e:#}");
+            }
+        });
+    }
     let mut engine = Engine::new(&settings, &col)?;
     crate::mp4::clean_parts(&config::app_dir().join("grabaciones"));
     if settings.replay_auto {
@@ -3646,6 +3906,7 @@ pub fn run(go_live: bool) -> Result<()> {
             apps: (Instant::now(), Vec::new()),
             mics: (Instant::now(), Vec::new()),
             pending_fit: HashSet::new(),
+            dragging: None,
             text_scale: HashMap::new(),
             preview_saving: false,
             eco: false,
@@ -3763,6 +4024,41 @@ mod settings_tests {
 #[cfg(test)]
 mod handle_tests {
     use super::*;
+
+    /// Lista: 1 suelta, carpeta 90 (2 y 3), 4 suelta, carpeta 91 cerrada (5). Renglones de 10 de alto.
+    #[test]
+    fn arrastrar_en_la_lista() {
+        let item = |id: u64, folder| Item { id, name: String::new(), source: Source::Color { rgba: [0; 4] }, visible: true, locked: false, folder, rect: [0.0; 4], crop: [0.0; 4], vrect: None, look: Default::default() };
+        let items = [item(1, None), item(2, Some(90)), item(3, Some(90)), item(4, None), item(5, Some(91))];
+        let blocks = || vec![(None, vec![0]), (Some(90), vec![1, 2]), (None, vec![3]), (Some(91), vec![4])];
+        let keys = [(Row::Item(1), None), (Row::Folder(90), None), (Row::Item(2), Some(90)), (Row::Item(3), Some(90)), (Row::Item(4), None), (Row::Folder(91), None)];
+        let rows: Vec<RowAt> = keys.iter().enumerate().map(|(n, k)| RowAt { row: k.0, folder: k.1, top: n as f32 * 10.0, bottom: n as f32 * 10.0 + 10.0 }).collect();
+        // Suelta `drag` a la altura `y`; devuelve su carpeta nueva y cómo queda la lista.
+        let go = |drag, y| {
+            let (to, _) = drop_at(&rows, drag, y).unwrap();
+            reorder(blocks(), &items, drag, to).map(|b| (to.folder, b))
+        };
+        // Bajar la primera hasta abajo de todo.
+        assert_eq!(go(Row::Item(1), 75.0), Some((None, vec![(Some(90), vec![1, 2]), (None, vec![3]), (Some(91), vec![4]), (None, vec![0])])));
+        // Bajarla justo debajo de la 4 y subir la 4 arriba de todo.
+        assert_eq!(go(Row::Item(1), 48.0), Some((None, vec![(Some(90), vec![1, 2]), (None, vec![3]), (None, vec![0]), (Some(91), vec![4])])));
+        assert_eq!(go(Row::Item(4), 2.0), Some((None, vec![(None, vec![3]), (None, vec![0]), (Some(90), vec![1, 2]), (Some(91), vec![4])])));
+        // Entrar en una carpeta: primera, al medio, última y en una cerrada.
+        assert_eq!(go(Row::Item(1), 18.0).unwrap(), (Some(90), vec![(Some(90), vec![0, 1, 2]), (None, vec![3]), (Some(91), vec![4])]));
+        assert_eq!(go(Row::Item(1), 28.0).unwrap(), (Some(90), vec![(Some(90), vec![1, 0, 2]), (None, vec![3]), (Some(91), vec![4])]));
+        assert_eq!(go(Row::Item(1), 38.0).unwrap(), (Some(90), vec![(Some(90), vec![1, 2, 0]), (None, vec![3]), (Some(91), vec![4])]));
+        assert_eq!(go(Row::Item(1), 58.0).unwrap(), (Some(91), vec![(Some(90), vec![1, 2]), (None, vec![3]), (Some(91), vec![4, 0])]));
+        // Salir de la carpeta y cambiar el orden adentro.
+        assert_eq!(go(Row::Item(2), 42.0).unwrap(), (None, vec![(None, vec![0]), (Some(90), vec![2]), (None, vec![1]), (None, vec![3]), (Some(91), vec![4])]));
+        assert_eq!(go(Row::Item(3), 22.0).unwrap(), (Some(90), vec![(None, vec![0]), (Some(90), vec![2, 1]), (None, vec![3]), (Some(91), vec![4])]));
+        // Soltarla donde estaba no cambia nada.
+        assert!(go(Row::Item(3), 32.0).is_none() && go(Row::Item(3), 28.0).is_none());
+        // Una carpeta se mueve entera y nunca entra en otra.
+        assert_eq!(go(Row::Folder(91), 18.0).unwrap().1, vec![(None, vec![0]), (Some(91), vec![4]), (Some(90), vec![1, 2]), (None, vec![3])]);
+        assert_eq!(go(Row::Folder(90), 75.0).unwrap().1, vec![(None, vec![0]), (None, vec![3]), (Some(91), vec![4]), (Some(90), vec![1, 2])]);
+        assert!(go(Row::Folder(90), 22.0).is_none());
+        assert!(drop_at(&[], Row::Item(1), 5.0).is_none());
+    }
 
     #[test]
     fn la_esquina_achica_en_cualquier_direccion() {

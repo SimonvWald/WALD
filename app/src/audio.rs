@@ -214,11 +214,17 @@ fn device_id(dev: &IMMDevice) -> Option<String> {
 
 // ---------- Fuentes ----------
 
+enum Input {
+    /// Un dispositivo o una aplicación. El cliente se guarda para que siga abierto.
+    Wasapi(IAudioCaptureClient, #[allow(dead_code)] IAudioClient),
+    /// El sonido de un video de la escena.
+    Video(crate::media::VideoSound),
+}
+
 struct Source {
     id: u64,
     kind: AudioKind,
-    _client: IAudioClient,
-    capture: IAudioCaptureClient,
+    input: Input,
     pid: u32,
     /// Usar los tiempos QPC de WASAPI (no en el audio de aplicaciones, que no los da bien).
     qpc: bool,
@@ -233,6 +239,9 @@ struct Source {
 
 impl Source {
     fn open(id: u64, kind: &AudioKind) -> Result<Self> {
+        if let Some(path) = kind.video() {
+            return Ok(Self::with(id, kind, Input::Video(crate::media::VideoSound::open(path)?), 0, true));
+        }
         unsafe {
             let fmt = wave_format();
             let (client, pid, qpc) = match kind {
@@ -274,11 +283,27 @@ impl Source {
             };
             let capture: IAudioCaptureClient = client.GetService()?;
             client.Start()?;
-            let now = clock::now_hns();
-            // Arranca alineada al reloj común, para no desfasarse de las demás.
-            let written = now * RATE / 10_000_000 - RATE / 10;
-            Ok(Self { id, kind: kind.clone(), _client: client, capture, pid, qpc, buf: VecDeque::new(), written, last_packet: now, peak: 0, fx: crate::fx::Fx::new(), fx_out: Vec::new() })
+            Ok(Self::with(id, kind, Input::Wasapi(capture, client), pid, qpc))
         }
+    }
+
+    fn with(id: u64, kind: &AudioKind, input: Input, pid: u32, qpc: bool) -> Self {
+        let now = clock::now_hns();
+        // Arranca alineada al reloj común, para no desfasarse de las demás.
+        let written = now * RATE / 10_000_000 - RATE / 10;
+        Self { id, kind: kind.clone(), input, pid, qpc, buf: VecDeque::new(), written, last_packet: now, peak: 0, fx: crate::fx::Fx::new(), fx_out: Vec::new() }
+    }
+
+    /// Acomoda un pedazo de sonido que va en la posición `pos`: rellena el hueco anterior con
+    /// silencio y devuelve cuántas muestras del principio hay que saltear porque ya se rellenaron.
+    fn place(&mut self, pos: i64, frames: i64) -> usize {
+        let drift = pos - self.written - self.fx.pending_frames() as i64;
+        // Hueco (fuente que estaba en silencio o se trabó): se rellena con silencio.
+        if drift > RATE / 100 {
+            self.pad(drift);
+        }
+        // Llegaron muestras que ya rellenamos: se descarta el solapamiento.
+        if drift < -RATE / 50 { (-drift).min(frames) as usize } else { 0 }
     }
 
     /// Agrega muestras al búfer pasando por los efectos (si hay).
@@ -315,21 +340,27 @@ impl Source {
     }
 
     fn poll(&mut self, now: i64) -> Result<()> {
-        unsafe {
-            while self.capture.GetNextPacketSize()? > 0 {
+        if let Input::Video(v) = &self.input {
+            let mut parts = Vec::new();
+            while let Some(p) = v.next(now * RATE / 10_000_000) {
+                parts.push(p);
+            }
+            for (pos, pcm) in parts {
+                let skip = self.place(pos, (pcm.len() / CH) as i64);
+                self.push(&pcm[skip * CH..]);
+                self.last_packet = now;
+            }
+        }
+        let wasapi = if let Input::Wasapi(c, _) = &self.input { Some(c.clone()) } else { None };
+        if let Some(capture) = wasapi { unsafe {
+            while capture.GetNextPacketSize()? > 0 {
                 let mut data = std::ptr::null_mut();
                 let mut frames = 0u32;
                 let mut flags = 0u32;
                 let mut qpc = 0u64;
-                self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?;
+                capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?;
                 let pos = if self.qpc && qpc != 0 { clock::rel_from_qpc_hns(qpc) * RATE / 10_000_000 } else { self.written };
-                let drift = pos - self.written - self.fx.pending_frames() as i64;
-                // Hueco (fuente que estaba en silencio o se trabó): se rellena con silencio.
-                if drift > RATE / 100 {
-                    self.pad(drift);
-                }
-                // Llegaron muestras que ya rellenamos: se descarta el solapamiento.
-                let skip = if drift < -RATE / 50 { (-drift).min(frames as i64) as usize } else { 0 };
+                let skip = self.place(pos, frames as i64);
                 let n = frames as usize;
                 if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
                     self.pad((n - skip) as i64);
@@ -338,10 +369,10 @@ impl Source {
                     let fresh = &samples[skip * CH..];
                     self.push(fresh);
                 }
-                self.capture.ReleaseBuffer(frames)?;
+                capture.ReleaseBuffer(frames)?;
                 self.last_packet = now;
             }
-        }
+        } }
         // Las capturas de salida no entregan nada cuando no suena nada: se avanza con silencio.
         let target = now * RATE / 10_000_000 - RATE / 10;
         if now - self.last_packet > 1_000_000 && self.written < target {

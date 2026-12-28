@@ -444,11 +444,16 @@ impl Vivo {
                     self.toggle_replay();
                 }
             });
-            // Transición entre escenas.
-            let ms = self.settings.transition_ms;
-            let label = if ms == 0 { tr("⇄   Corte directo   ⏷").to_string() } else { tf!("⇄   Fundido · {} ms   ⏷", ms) };
-            ui.vertical_centered(|ui| {
-                ui.menu_button(RichText::new(label).size(14.0), |ui| {
+            // Cámara virtual + transición entre escenas.
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let rw = 40.0;
+                self.vcam_button(ui, Vec2::new(w - rw - 6.0, 36.0), true);
+                let ms = self.settings.transition_ms;
+                let label = if ms == 0 { tr("⇄   Corte directo   ⏷").to_string() } else { tf!("⇄   Fundido · {} ms   ⏷", ms) };
+                let tip = format!("{}: {}", tr("Transición al cambiar de escena"), label.trim_matches(['⇄', '⏷', ' ']));
+                let b = egui::Button::new(RichText::new("⇄").size(16.0).color(t.text)).corner_radius(rr(10.0)).min_size(Vec2::new(rw, 36.0));
+                egui::menu::menu_custom_button(ui, b, |ui| {
                     ui.label(RichText::new(tr("Transición al cambiar de escena")).size(12.0).color(t.weak));
                     let mut v = self.settings.transition_ms;
                     if ui.add(egui::Slider::new(&mut v, 0..=1000).suffix(" ms").step_by(50.0)).on_hover_text(tr("0 = corte directo")).changed() {
@@ -456,7 +461,9 @@ impl Vivo {
                         self.engine.video.transition_ms.store(v, std::sync::atomic::Ordering::Relaxed);
                         let _ = self.settings.save();
                     }
-                });
+                })
+                .response
+                .on_hover_text(tip);
             });
             ui.add_space(2.0);
             let enc = self.stats.encoder.to_ascii_lowercase();

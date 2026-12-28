@@ -341,6 +341,9 @@ pub struct WindowInfo {
     pub title: String,
     pub exe: String,
     pub pid: u32,
+    pub class: String,
+    /// Superficie en píxeles; 0 si está minimizada.
+    pub area: i64,
 }
 
 pub fn exe_of_pid(pid: u32) -> Option<String> {
@@ -386,7 +389,12 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
     if exe.eq_ignore_ascii_case("explorer.exe") && title == "Program Manager" {
         return true.into();
     }
-    out.push(WindowInfo { hwnd: hwnd.0 as isize, title, exe, pid });
+    let mut cls = [0u16; 256];
+    let n = GetClassNameW(hwnd, &mut cls);
+    let class = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+    let mut r = RECT::default();
+    let area = if !IsIconic(hwnd).as_bool() && GetWindowRect(hwnd, &mut r).is_ok() { (r.right - r.left) as i64 * (r.bottom - r.top) as i64 } else { 0 };
+    out.push(WindowInfo { hwnd: hwnd.0 as isize, title, exe, pid, class, area });
     true.into()
 }
 
@@ -399,12 +407,57 @@ pub fn list_windows() -> Vec<WindowInfo> {
     out
 }
 
-fn find_window(exe: &str, title: &str) -> Option<HWND> {
-    let list = list_windows();
+/// La ventana a capturar de un programa: la que ya se venía capturando, la del mismo título o, si no
+/// está, la más grande.
+fn pick_window<'a>(list: &'a [WindowInfo], exe: &str, title: &str, last: isize) -> Option<&'a WindowInfo> {
+    let mine = || list.iter().filter(|w| w.exe.eq_ignore_ascii_case(exe));
+    mine().find(|w| w.hwnd == last).or_else(|| mine().filter(|w| w.title == title).max_by_key(|w| w.area)).or_else(|| mine().max_by_key(|w| w.area))
+}
+
+/// Muchos juegos abren primero una ventana de inicio y después otra, la del juego. Si la que se
+/// captura está quieta y apareció otra del mismo programa, más grande y de otra clase, es esa. (Dos
+/// ventanas de un navegador son de la misma clase: ahí no se cambia nada.)
+fn game_window<'a>(list: &'a [WindowInfo], current: isize, known: &[isize]) -> Option<&'a WindowInfo> {
+    let cur = list.iter().find(|w| w.hwnd == current)?;
     list.iter()
-        .find(|w| w.exe.eq_ignore_ascii_case(exe) && w.title == title)
-        .or_else(|| list.iter().find(|w| w.exe.eq_ignore_ascii_case(exe)))
-        .map(|w| HWND(w.hwnd as *mut _))
+        .filter(|w| w.exe.eq_ignore_ascii_case(&cur.exe) && !known.contains(&w.hwnd) && w.class != cur.class && w.area > cur.area * 5 / 4)
+        .max_by_key(|w| w.area)
+}
+
+/// Si la ventana está al frente y ocupa toda su pantalla, el número de esa pantalla.
+fn fullscreen_output(hwnd: HWND) -> Option<u32> {
+    unsafe {
+        if GetForegroundWindow() != hwnd {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(hwnd, &mut r).ok()?;
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        let (mut n, mut a) = (0u32, 0);
+        while let Ok(adapter) = factory.EnumAdapters1(a) {
+            let mut o = 0;
+            while let Ok(output) = adapter.EnumOutputs(o) {
+                let d = output.GetDesc().ok()?.DesktopCoordinates;
+                if r.left <= d.left && r.top <= d.top && r.right >= d.right && r.bottom >= d.bottom {
+                    return Some(n);
+                }
+                n += 1;
+                o += 1;
+            }
+            a += 1;
+        }
+        None
+    }
+}
+
+/// La pantalla entera, para los juegos en pantalla completa exclusiva: Windows no entrega la imagen
+/// de su ventana, así que se vería congelada.
+struct Full {
+    src: MonitorSource,
+    since: std::time::Instant,
+    /// Imágenes distintas que llegaron; con pocas, el juego está quieto de verdad y no hace falta.
+    changes: u32,
+    active: bool,
 }
 
 struct Wgc {
@@ -422,11 +475,33 @@ pub struct WindowSource {
     wgc: Option<Wgc>,
     target: Option<Target>,
     retry_at: std::time::Instant,
+    /// Última ventana capturada, y las que el programa ya tenía abiertas en ese momento.
+    last: isize,
+    known: Vec<isize>,
+    /// Cuándo llegó la última imagen y cuándo se buscó por última vez otra ventana.
+    last_frame: std::time::Instant,
+    looked: std::time::Instant,
+    full: Option<Full>,
+    full_retry: std::time::Instant,
+    #[cfg(test)]
+    exclusive: Option<u32>,
 }
+
+/// Sin imágenes nuevas durante este tiempo, se mira si el juego está en otro lado.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl WindowSource {
     fn new(gpu: &Gpu, exe: &str, title: &str, cursor: bool) -> Result<Self> {
+        let now = std::time::Instant::now();
         let mut s = Self {
+            last: 0,
+            known: Vec::new(),
+            last_frame: now,
+            looked: now,
+            full: None,
+            full_retry: now,
+            #[cfg(test)]
+            exclusive: None,
             exe: exe.into(),
             title: title.into(),
             cursor,
@@ -439,7 +514,11 @@ impl WindowSource {
     }
 
     fn connect(&mut self, gpu: &Gpu) -> Result<()> {
-        let hwnd = find_window(&self.exe, &self.title).with_context(|| format!("la ventana de {} no está abierta", self.exe))?;
+        let list = list_windows();
+        let hwnd = pick_window(&list, &self.exe, &self.title, self.last).with_context(|| format!("la ventana de {} no está abierta", self.exe))?.hwnd;
+        self.last = hwnd;
+        self.known = list.iter().filter(|w| w.exe.eq_ignore_ascii_case(&self.exe)).map(|w| w.hwnd).collect();
+        let hwnd = HWND(hwnd as *mut _);
         unsafe {
             let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             let item: GraphicsCaptureItem = interop.CreateForWindow(hwnd)?;
@@ -455,28 +534,83 @@ impl WindowSource {
             log::info!("capturando la ventana de {} ({}x{})", self.exe, size.Width, size.Height);
             self.wgc = Some(Wgc { hwnd, pool, session, device, pool_size: size });
         }
+        self.last_frame = std::time::Instant::now();
+        self.looked = self.last_frame;
         Ok(())
+    }
+
+    fn close(&mut self) {
+        self.full = None;
+        if let Some(w) = self.wgc.take() {
+            let _ = w.session.Close();
+            let _ = w.pool.Close();
+        }
+    }
+
+    /// Hace rato que la ventana no trae imágenes: busca la del juego si abrió otra y, si está en
+    /// pantalla completa exclusiva, toma la imagen de la pantalla. Devuelve si cambió algo.
+    fn unfreeze(&mut self, gpu: &Gpu, hwnd: HWND) -> bool {
+        let now = std::time::Instant::now();
+        if self.full.is_none() && now - self.looked > QUIET {
+            self.looked = now;
+            let list = list_windows();
+            if let Some(w) = game_window(&list, self.last, &self.known) {
+                log::info!("{} abrió otra ventana: se captura «{}»", self.exe, w.title);
+                self.last = w.hwnd;
+                self.close();
+                self.retry_at = now;
+                return false;
+            }
+        }
+        let output = fullscreen_output(hwnd);
+        #[cfg(test)]
+        let output = self.exclusive.or(output);
+        let Some(index) = output else {
+            // Ya no está al frente en pantalla completa: vuelve la imagen de la ventana.
+            return self.full.take().is_some_and(|f| f.active);
+        };
+        if self.full.is_none() {
+            if now < self.full_retry {
+                return false;
+            }
+            self.full_retry = now + std::time::Duration::from_secs(5);
+            match MonitorSource::new(gpu, index) {
+                Ok(src) => self.full = Some(Full { src, since: now, changes: 0, active: false }),
+                Err(e) => log::debug!("pantalla completa de {}: {e:#}", self.exe),
+            }
+        }
+        let Some(f) = &mut self.full else { return false };
+        let changed = f.src.update(gpu, f.active && self.cursor).unwrap_or(false);
+        if f.active {
+            return changed;
+        }
+        f.changes += changed as u32;
+        if f.changes >= 8 {
+            log::info!("{} está en pantalla completa exclusiva: se captura la pantalla {}", self.exe, index + 1);
+            f.active = true;
+            return true;
+        }
+        if now - f.since > QUIET {
+            self.full = None;
+        }
+        false
     }
 }
 
 impl Drop for WindowSource {
     fn drop(&mut self) {
-        if let Some(w) = self.wgc.take() {
-            let _ = w.session.Close();
-            let _ = w.pool.Close();
-        }
+        self.close();
     }
 }
 
 impl VideoSource for WindowSource {
     fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
         if let Some(w) = &self.wgc {
-            if !unsafe { IsWindow(w.hwnd) }.as_bool() {
+            // Escondida también cuenta: es lo que hacen muchos juegos con su ventana de inicio.
+            if !unsafe { IsWindowVisible(w.hwnd) }.as_bool() {
                 log::info!("se cerró la ventana de {}", self.exe);
-                if let Some(w) = self.wgc.take() {
-                    let _ = w.session.Close();
-                    let _ = w.pool.Close();
-                }
+                self.close();
+                self.retry_at = std::time::Instant::now();
             }
         }
         if self.wgc.is_none() {
@@ -485,7 +619,8 @@ impl VideoSource for WindowSource {
             }
             self.retry_at = std::time::Instant::now() + std::time::Duration::from_secs(2);
             if self.connect(gpu).is_err() {
-                return Ok(false);
+                // El programa se cerró: no queda la última imagen congelada tapando lo demás.
+                return Ok(self.last_frame.elapsed() > QUIET * 2 && self.target.take().is_some());
             }
         }
         let w = self.wgc.as_mut().unwrap();
@@ -493,7 +628,16 @@ impl VideoSource for WindowSource {
         while let Ok(f) = w.pool.TryGetNextFrame() {
             latest = Some(f);
         }
-        let Some(frame) = latest else { return Ok(false) };
+        #[cfg(test)]
+        if self.exclusive.is_some() && self.target.is_some() {
+            latest = None;
+        }
+        let Some(frame) = latest else {
+            let hwnd = w.hwnd;
+            return Ok(self.last_frame.elapsed() > QUIET && self.unfreeze(gpu, hwnd));
+        };
+        self.last_frame = std::time::Instant::now();
+        self.full = None;
         let size = frame.ContentSize()?;
         let (cw, ch) = (size.Width.max(1) as u32, size.Height.max(1) as u32);
         unsafe {
@@ -518,13 +662,19 @@ impl VideoSource for WindowSource {
     }
 
     fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
+        if let Some(f) = self.full.as_ref().filter(|f| f.active) {
+            return f.src.view();
+        }
         self.target.as_ref().map(|t| (&t.srv, t.w, t.h))
     }
 
+    fn overlay(&self) -> Option<(&ID3D11ShaderResourceView, [f32; 4])> {
+        self.full.as_ref().filter(|f| f.active).and_then(|f| f.src.overlay())
+    }
+
     fn rest(&mut self) -> bool {
-        if let Some(w) = self.wgc.take() {
-            let _ = w.session.Close();
-            let _ = w.pool.Close();
+        if self.wgc.is_some() {
+            self.close();
             self.retry_at = std::time::Instant::now();
         }
         true
@@ -925,5 +1075,67 @@ impl VideoSource for StaticSource {
 
     fn opaque(&self) -> bool {
         self.opaque
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(hwnd: isize, exe: &str, title: &str, class: &str, area: i64) -> WindowInfo {
+        WindowInfo { hwnd, title: title.into(), exe: exe.into(), pid: 1, class: class.into(), area }
+    }
+
+    #[test]
+    fn elige_la_ventana_del_juego() {
+        let splash = w(1, "Juego.exe", "Inicio", "Splash", 150_000);
+        let game = w(2, "juego.exe", "Juego", "UnrealWindow", 2_000_000);
+        let other = w(3, "otro.exe", "Inicio", "X", 9_000_000);
+        // Antes de abrir el juego: la elegida. Con la de inicio cerrada: la del juego.
+        let list = [other.clone(), splash.clone()];
+        assert_eq!(pick_window(&list, "juego.exe", "Inicio", 0).unwrap().hwnd, 1);
+        let list = [other.clone(), w(4, "juego.exe", "Consola", "C", 100), game.clone()];
+        assert_eq!(pick_window(&list, "juego.exe", "Inicio", 1).unwrap().hwnd, 2);
+        // La que ya se capturaba manda aunque cambie el título o haya otra más grande.
+        assert_eq!(pick_window(&list, "juego.exe", "Inicio", 4).unwrap().hwnd, 4);
+        assert!(pick_window(&list, "nada.exe", "Inicio", 0).is_none());
+        // Las dos a la vista: se pasa a la nueva, más grande y de otra clase.
+        let list = [splash.clone(), game.clone(), other];
+        assert_eq!(game_window(&list, 1, &[1]).unwrap().hwnd, 2);
+        // Ya estaba abierta cuando se eligió la otra: se respeta la elección.
+        assert!(game_window(&list, 1, &[1, 2]).is_none());
+        // Dos ventanas de un navegador (misma clase), o una más chica: no se cambia.
+        let list = [w(1, "chrome.exe", "a", "Chrome", 500), w(2, "chrome.exe", "b", "Chrome", 9000), w(3, "chrome.exe", "menú", "M", 100)];
+        assert!(game_window(&list, 1, &[1]).is_none());
+    }
+
+    /// Necesita una ventana de python «Inicio» que se mueva en la pantalla WALD_PRUEBA_PANTALLA.
+    #[test]
+    #[ignore]
+    fn pantalla_completa_exclusiva() {
+        crate::clock::init();
+        let index: u32 = std::env::var("WALD_PRUEBA_PANTALLA").unwrap().parse().unwrap();
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let gpu = Gpu::new(0).unwrap();
+        let mut s = WindowSource::new(&gpu, "python.exe", "Inicio", false).unwrap();
+        s.exclusive = Some(index);
+        let t = std::time::Instant::now();
+        let mut at = None;
+        while t.elapsed().as_secs() < 8 {
+            let _ = s.update(&gpu, false);
+            if at.is_none() && s.full.as_ref().is_some_and(|f| f.active) {
+                at = Some(t.elapsed());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        println!("pasó a la pantalla a los {at:?}, tamaño {:?}", s.view().map(|v| (v.1, v.2)));
+        assert!(at.is_some());
+        assert!(s.view().unwrap().1 >= 1280);
+        s.exclusive = None;
+        for _ in 0..30 {
+            let _ = s.update(&gpu, false);
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        assert!(s.full.is_none(), "al traer imágenes vuelve a la ventana");
     }
 }

@@ -144,6 +144,9 @@ pub struct Settings {
     pub lang: String,
     /// Avisar cuando hay una versión nueva de WALD.
     pub update_notice: bool,
+    /// Alguna vez se prendió la cámara virtual: al abrir se la deja anotada en Windows, porque una
+    /// actualización la borra. Prenderla siempre es a mano.
+    pub vcam_used: bool,
     /// Ya cambió de tamaño una fuente con el mouse: no hace falta mostrarle cómo.
     pub move_hint_seen: bool,
     /// Prender la repetición al abrir Vivo.
@@ -213,6 +216,7 @@ impl Default for Settings {
             clips_dir: String::new(),
             lang: String::new(),
             update_notice: true,
+            vcam_used: false,
             move_hint_seen: false,
             replay_auto: false,
             transition_ms: 300,
@@ -301,6 +305,7 @@ impl Settings {
                 "carpeta_clips" => s.clips_dir = v.to_string(),
                 "idioma" => s.lang = v.trim().to_string(),
                 "avisar_version" => s.update_notice = b,
+                "camara_virtual_usada" => s.vcam_used = b,
                 "ayuda_mover_vista" => s.move_hint_seen = b,
                 "repeticion_seg" => s.replay_secs = v.parse::<u32>().unwrap_or(30).clamp(5, 300),
                 "repeticion_auto" => s.replay_auto = b,
@@ -351,7 +356,7 @@ impl Settings {
         t += &format!("vancho={}\nvalto={}\nvkbps={}\n", self.vwidth, self.vheight, self.vkbps);
         t += &format!("repeticion_seg={}\nrepeticion_auto={}\ntransicion_ms={}\n", self.replay_secs, b(self.replay_auto), self.transition_ms);
         t += &format!("clip_vertical={}\ncarpeta_clips={}\nidioma={}\npistas_separadas={}\nformato_grabacion={}\n", b(self.clip_vertical), self.clips_dir, self.lang, b(self.split_tracks), self.rec_format);
-        t += &format!("avisar_version={}\n", b(self.update_notice));
+        t += &format!("avisar_version={}\ncamara_virtual_usada={}\n", b(self.update_notice), b(self.vcam_used));
         t += &format!("ayuda_mover_vista={}\n", b(self.move_hint_seen));
         let rules: Vec<String> = self.auto_rules.iter().map(|(e, sc)| format!("{e}=>{sc}")).collect();
         t += &format!("escena_auto={}\nescena_auto_adelante={}\nescena_auto_volver={}\nescena_auto_reglas={}\n", b(self.auto_scene), b(self.auto_front), self.auto_back, rules.join(";;"));

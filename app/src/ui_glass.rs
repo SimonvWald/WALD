@@ -1107,6 +1107,8 @@ impl Vivo {
         if ui.add(b).on_hover_text(tf!("Guardar los últimos {} s cuando quieras", self.settings.replay_secs)).clicked() {
             self.toggle_replay();
         }
+        let full = ui.available_width() > 420.0;
+        self.vcam_button(ui, Vec2::new(0.0, 32.0), full);
         let busy = self.glass.optim_all.is_some();
         // Si no entra al lado de los destinos, queda solo el rayo.
         let full = ui.available_width() > 150.0;

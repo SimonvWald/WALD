@@ -2,11 +2,13 @@
 //! El texto se dibuja con GDI; el GIF y el video se decodifican en otro hilo, así abrir una
 //! fuente pesada nunca frena la imagen del stream.
 use crate::capture::Gpu;
+use crate::clock;
 use crate::gfx;
 use crate::scene::TextStyle;
 use crate::sources::VideoSource;
 use anyhow::{Context, Result};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, PCWSTR};
@@ -346,7 +348,148 @@ struct Frame {
     seq: u64,
 }
 
+/// En qué momento va un video que se está viendo, para que su sonido lo siga.
+struct Playing {
+    path: String,
+    /// Hora (reloj común) del principio del video; i64::MIN hasta el primer cuadro.
+    start: AtomicI64,
+    /// Última vez que la escena lo mostró: si deja de mostrarse, deja de sonar.
+    seen: AtomicI64,
+    /// Cambia cuando el video vuelve a empezar o se vuelve a sincronizar.
+    turn: AtomicU64,
+}
+
+static PLAYING: Mutex<Vec<Arc<Playing>>> = Mutex::new(Vec::new());
+
+/// Cuánto puede pasar sin que la escena muestre el video antes de callarlo.
+const HIDDEN: i64 = 4_000_000;
+
+fn playing(path: &str) -> Option<Arc<Playing>> {
+    let now = clock::now_hns();
+    let list = PLAYING.lock().unwrap();
+    list.iter()
+        .filter(|p| p.path == path && p.start.load(Ordering::Relaxed) != i64::MIN && now - p.seen.load(Ordering::Relaxed) < HIDDEN)
+        .max_by_key(|p| p.seen.load(Ordering::Relaxed))
+        .cloned()
+}
+
+/// Lo que tarda un cuadro del video en llegar al lienzo (copiarlo, subirlo a la placa y esperar el
+/// próximo cuadro de la escena), medido en una grabación: sin esto el sonido se adelanta a la imagen.
+const IMAGE_DELAY: i64 = 750_000;
+
+const ASTREAM: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+
+/// Abre el sonido de un video, ya convertido a 48 kHz estéreo de 16 bits.
+unsafe fn open_sound(path: &str) -> Result<IMFSourceReader> {
+    let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    let reader = MFCreateSourceReaderFromURL(PCWSTR(p.as_ptr()), None).with_context(|| format!("no se pudo abrir el video {path}"))?;
+    let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
+    reader.SetStreamSelection(ASTREAM, true).context("este video no tiene sonido")?;
+    let out = MFCreateMediaType()?;
+    out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+    out.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+    out.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+    out.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000)?;
+    out.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+    out.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+    out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 48_000 * 4)?;
+    reader.SetCurrentMediaType(ASTREAM, None, &out).context("Windows no sabe leer el sonido de este video (probá con un .mp4)")?;
+    Ok(reader)
+}
+
+/// Si el video tiene un sonido que WALD puede usar.
+pub fn has_sound(path: &str) -> bool {
+    unsafe { open_sound(path).is_ok() }
+}
+
+/// Sonido de un video de la escena: lo lee en su propio hilo, al compás de la imagen.
+pub struct VideoSound {
+    stop: Arc<AtomicBool>,
+    /// Pedazos de sonido y la posición (muestras desde el inicio de WALD) en la que van.
+    queue: Arc<Mutex<VecDeque<(i64, Vec<i16>)>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl VideoSound {
+    pub fn open(path: &str) -> Result<Self> {
+        anyhow::ensure!(std::path::Path::new(path).exists(), "no se encontró el video {path}");
+        let reader = SendReader(unsafe { open_sound(path)? });
+        let stop = Arc::new(AtomicBool::new(false));
+        let queue: Arc<Mutex<VecDeque<(i64, Vec<i16>)>>> = Default::default();
+        let thread = {
+            let (stop, queue, path) = (stop.clone(), queue.clone(), path.to_string());
+            std::thread::Builder::new().name("sonido-video".into()).spawn(move || unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let reader = { reader }.0;
+                // Vuelta del video que se está leyendo; None = en silencio, hay que ubicarse de nuevo.
+                let mut turn = None;
+                let (mut next, mut end) = (0i64, false);
+                while !stop.load(Ordering::Relaxed) {
+                    let Some(p) = playing(&path) else {
+                        if turn.take().is_some() {
+                            queue.lock().unwrap().clear();
+                        }
+                        std::thread::sleep(Duration::from_millis(30));
+                        continue;
+                    };
+                    let (t, start) = (p.turn.load(Ordering::Acquire), p.start.load(Ordering::Relaxed) + IMAGE_DELAY);
+                    let now = clock::now_hns();
+                    if turn != Some(t) {
+                        next = (now - start).max(0);
+                        let pos = windows::core::PROPVARIANT::from(next);
+                        end = reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &pos).is_err();
+                        turn = Some(t);
+                    }
+                    // Se lee un poco por adelantado, así un disco lento no corta el sonido.
+                    if end || start + next > now + 3_000_000 {
+                        std::thread::sleep(Duration::from_millis(15));
+                        continue;
+                    }
+                    let (mut flags, mut ts, mut sample) = (0u32, 0i64, None);
+                    if reader.ReadSample(ASTREAM, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample)).is_err() || flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
+                        end = true;
+                        continue;
+                    }
+                    let Some(pcm) = sample.and_then(|s: IMFSample| s.ConvertToContiguousBuffer().ok()).and_then(|b| pcm16(&b)) else { continue };
+                    next = ts + pcm.len() as i64 / 2 * 10_000_000 / 48_000;
+                    queue.lock().unwrap().push_back((((start + ts) as i128 * 48_000 / 10_000_000) as i64, pcm));
+                }
+            })?
+        };
+        Ok(Self { stop, queue, thread: Some(thread) })
+    }
+
+    /// El próximo pedazo que ya tendría que haber sonado para la posición `now`.
+    pub fn next(&self, now: i64) -> Option<(i64, Vec<i16>)> {
+        let mut q = self.queue.lock().unwrap();
+        q.front().is_some_and(|(pos, pcm)| pos + pcm.len() as i64 / 2 <= now).then(|| q.pop_front()).flatten()
+    }
+}
+
+impl Drop for VideoSound {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// El lector se crea en un hilo y se usa en otro (los dos son MTA).
+struct SendReader(IMFSourceReader);
+unsafe impl Send for SendReader {}
+
+unsafe fn pcm16(buf: &IMFMediaBuffer) -> Option<Vec<i16>> {
+    let (mut p, mut len) = (std::ptr::null_mut::<u8>(), 0u32);
+    buf.Lock(&mut p, None, Some(&mut len)).ok()?;
+    let mut out = vec![0i16; len as usize / 4 * 2];
+    std::ptr::copy_nonoverlapping(p, out.as_mut_ptr() as *mut u8, out.len() * 2);
+    let _ = buf.Unlock();
+    Some(out)
+}
+
 pub struct VideoFileSource {
+    playing: Arc<Playing>,
     stop: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<Frame>>>,
     error: Arc<Mutex<Option<String>>>,
@@ -428,8 +571,10 @@ impl VideoFileSource {
         let stop = Arc::new(AtomicBool::new(false));
         let frame: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
         let error = Arc::new(Mutex::new(None));
+        let playing = Arc::new(Playing { path: path.into(), start: AtomicI64::new(i64::MIN), seen: AtomicI64::new(clock::now_hns()), turn: AtomicU64::new(0) });
+        PLAYING.lock().unwrap().push(playing.clone());
         let thread = {
-            let (stop, frame, error, path) = (stop.clone(), frame.clone(), error.clone(), path.to_string());
+            let (stop, frame, error, path, play) = (stop.clone(), frame.clone(), error.clone(), path.to_string(), playing.clone());
             std::thread::Builder::new().name("video".into()).spawn(move || unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 let (reader, w, h, stride) = match open_video(&path) {
@@ -442,6 +587,12 @@ impl VideoFileSource {
                 };
                 log::info!("video {path}: {w}x{h}");
                 let mut start = Instant::now();
+                // Avisa al sonido desde dónde va el video.
+                let sync = |start: Instant| {
+                    play.start.store(clock::now_hns() - start.elapsed().as_nanos() as i64 / 100, Ordering::Relaxed);
+                    play.turn.fetch_add(1, Ordering::Release);
+                };
+                sync(start);
                 let mut seq = 0u64;
                 let mut buf = Vec::new();
                 while !stop.load(Ordering::Relaxed) {
@@ -460,6 +611,7 @@ impl VideoFileSource {
                             break;
                         }
                         start = Instant::now();
+                        sync(start);
                         continue;
                     }
                     let Some(sample) = sample else { continue };
@@ -475,6 +627,7 @@ impl VideoFileSource {
                     // Si la PC se atrasó mucho (por ejemplo, la escena estuvo pausada), se vuelve a sincronizar.
                     if Instant::now() > due + Duration::from_millis(500) {
                         start = Instant::now() - Duration::from_nanos(ts.max(0) as u64 * 100);
+                        sync(start);
                     }
                     let Ok(mb) = sample.ConvertToContiguousBuffer() else { continue };
                     if !copy_rgb32(&mb, w, h, stride, &mut buf) {
@@ -488,12 +641,13 @@ impl VideoFileSource {
                 }
             })?
         };
-        Ok(Self { stop, frame, error, thread: Some(thread), seq: 0, tex: None })
+        Ok(Self { playing, stop, frame, error, thread: Some(thread), seq: 0, tex: None })
     }
 }
 
 impl Drop for VideoFileSource {
     fn drop(&mut self) {
+        PLAYING.lock().unwrap().retain(|p| !Arc::ptr_eq(p, &self.playing));
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -503,6 +657,7 @@ impl Drop for VideoFileSource {
 
 impl VideoSource for VideoFileSource {
     fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        self.playing.seen.store(clock::now_hns(), Ordering::Relaxed);
         if let Some(e) = self.error.lock().unwrap().clone() {
             if self.tex.is_none() {
                 anyhow::bail!("{e}");

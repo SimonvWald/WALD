@@ -852,5 +852,18 @@
 "Pantalla completa": "Full screen",
 "A medida:": "Custom:",
 "Aplicar (la página se vuelve a cargar)": "Apply (the page reloads)",
-"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla": "Drag a square to resize it, or the middle to move it"
+"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla": "Drag a square to resize it, or the middle to move it",
+"«{}» quedó debajo de las otras fuentes, así no las tapa. Para cambiar el orden, arrastrala en la lista": "“{}” went below the other sources so it doesn't cover them. Drag it in the list to change the order",
+"Con sonido": "With sound",
+"Este video no tiene sonido.": "This video has no sound.",
+"El formato más seguro es .mp4.": "The safest format is .mp4.",
+"Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.": "It is heard in the stream and the recording while the video is on screen. You don't hear it on your speakers: check the mixer meter.",
+"🎥  Cámara virtual": "🎥  Virtual camera",
+"🎥  Cámara prendida": "🎥  Camera on",
+"🎥  Cámara en uso": "🎥  Camera in use",
+"En Discord o Zoom elegí la cámara «WALD». Clic para apagarla": "In Discord or Zoom, choose the \"WALD\" camera. Click to turn it off",
+"Usá tu escena como cámara en Discord, Zoom y otros programas": "Use your scene as a camera in Discord, Zoom and other apps",
+"Cámara virtual apagada": "Virtual camera off",
+"Cámara virtual prendida: en Discord o Zoom elegí la cámara «WALD». Si no aparece, cerrá y volvé a abrir ese programa.": "Virtual camera on: in Discord or Zoom, choose the \"WALD\" camera. If it is not listed, close and reopen that app.",
+"No se pudo prender la cámara virtual: {}": "Could not turn on the virtual camera: {}"
 }

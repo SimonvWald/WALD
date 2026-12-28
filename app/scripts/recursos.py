@@ -19,7 +19,7 @@ def nodo(clave, valor=b'', hijos=(), texto=False):
     return struct.pack('<HHH', len(c), len(valor) // 2 if texto else len(valor), int(texto)) + c[6:]
 n = [int(x) for x in ver.split('.')] + [0] * 4
 fijo = struct.pack('<13I', 0xFEEF04BD, 0x10000, n[0] << 16 | n[1], n[2] << 16 | n[3], n[0] << 16 | n[1], n[2] << 16 | n[3], 0x3F, 0, 0x40004, 1, 0, 0, 0)
-nombre = 'WALD-Instalar.exe' if carga else 'WALD.exe'
+nombre = 'WALD-Instalar.exe' if carga else 'WALD-camara.dll' if exe.lower().endswith('.dll') else 'WALD.exe'
 datos = dict(CompanyName='WALD', FileDescription=desc, FileVersion=ver, InternalName=nombre, LegalCopyright='WALD', OriginalFilename=nombre, ProductName='WALD', ProductVersion=ver)
 version = nodo('VS_VERSION_INFO', fijo, [nodo('StringFileInfo', hijos=[nodo('0C0A04B0', hijos=[nodo(a, u(b), texto=True) for a, b in datos.items()], texto=True)], texto=True),
     nodo('VarFileInfo', hijos=[nodo('Translation', struct.pack('<HH', ES, 1200))], texto=True)])
@@ -34,6 +34,7 @@ pon = lambda t, i, b, l=ES: ok(k.UpdateResourceW(h, t, i, l, b, len(b)))
 ico = (AQUI / 'assets/wald.ico').read_bytes(); c = struct.unpack_from('<H', ico, 4)[0]; grupo = struct.pack('<HHH', 0, 1, c)
 for i in range(c):
     e = ico[6 + i * 16:22 + i * 16]; largo, pos = struct.unpack_from('<II', e, 8); pon(3, i + 1, ico[pos:pos + largo]); grupo += e[:12] + struct.pack('<H', i + 1)
-pon(14, 1, grupo); pon(16, 1, version); pon(24, 1, mani, 0)
+pon(14, 1, grupo); pon(16, 1, version)
+if not exe.lower().endswith('.dll'): pon(24, 1, mani, 0)
 if carga: pon(10, 101, Path(carga).read_bytes(), 0)
 ok(k.EndUpdateResourceW(h, False)); print('recursos', Path(exe).name)

@@ -684,5 +684,18 @@
 "Pantalla completa",
 "A medida:",
 "Aplicar (la página se vuelve a cargar)",
-"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla"
+"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla",
+"«{}» quedó debajo de las otras fuentes, así no las tapa. Para cambiar el orden, arrastrala en la lista",
+"Con sonido",
+"Este video no tiene sonido.",
+"El formato más seguro es .mp4.",
+"Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.",
+"🎥  Cámara virtual",
+"🎥  Cámara prendida",
+"🎥  Cámara en uso",
+"En Discord o Zoom elegí la cámara «WALD». Clic para apagarla",
+"Usá tu escena como cámara en Discord, Zoom y otros programas",
+"Cámara virtual apagada",
+"Cámara virtual prendida: en Discord o Zoom elegí la cámara «WALD». Si no aparece, cerrá y volvé a abrir ese programa.",
+"No se pudo prender la cámara virtual: {}"
 ]

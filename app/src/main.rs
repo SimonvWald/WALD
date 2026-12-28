@@ -10,6 +10,7 @@
 mod i18n;
 mod alerts;
 mod browser;
+mod camara;
 mod kick_api;
 mod notify;
 mod obs;

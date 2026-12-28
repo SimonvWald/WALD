@@ -19,6 +19,7 @@ El programa queda en `app\target\release\vivo.exe`. «Vivo» era el nombre anter
 - **Rutas largas:** Windows puede fallar si la carpeta del proyecto está muy adentro. Clonalo en una ruta corta, como `C:\wald`.
 - **Versiones fijas:** `windows` 0.58, `native-tls` 0.2.14 y `schannel` 0.1.27 están fijadas para que también compile con la toolchain GNU.
 - **Shaders:** los `.cso` de `src/shaders` son los `.hlsl` de esa carpeta ya compilados.
+- **Cámara virtual:** `assets/WALD-camara.dll` es el código de `camara/` ya compilado. Si lo cambiás, armala de nuevo con `scripts/armar-camara.sh`.
 - **Instalador:** `armar-publico.sh` arma los ejecutables sin rutas de tu PC adentro, y `scripts/msi.py` arma el `.msi`. Necesitan Git Bash y Python.
 
 WALD guarda todo al lado del ejecutable: los ajustes y las claves en `vivo.ini`, y las escenas en `vivo-escenas.json`. **Nunca subas tu `vivo.ini` ni tu `vivo.log`.**
@@ -33,6 +34,7 @@ WALD guarda todo al lado del ejecutable: los ajustes y las claves en `vivo.ini`,
 | `scene.rs` | Escenas, carpetas, fuentes y audio guardados |
 | `sources.rs`, `media.rs`, `browser.rs` | Fuentes: pantalla, ventana, cámara, imagen, texto, video y páginas web |
 | `capture.rs`, `gfx.rs` | Dispositivo de la GPU, compositor y shaders |
+| `camara.rs` y `camara/` | Cámara virtual: WALD deja la imagen en memoria compartida y un filtro de DirectShow la muestra en los demás programas |
 | `encoder.rs` | H.264 con la placa o con el procesador (Media Foundation) |
 | `audio.rs`, `fx.rs` | Captura con WASAPI, mezcla, AAC y efectos del micrófono |
 | `engine.rs` | Une captura, encoder, audio y destinos |
@@ -46,7 +48,7 @@ WALD guarda todo al lado del ejecutable: los ajustes y las claves en `vivo.ini`,
 
 ## Qué falta
 
-- Cámara virtual.
+- Cámara virtual para programas de 32 bits y para los que solo aceptan cámaras de Media Foundation, como la app Cámara de Windows.
 - Pantalla verde (quitar el fondo de la cámara).
 - Chat unificado de Kick, Twitch y YouTube.
 - Versión para Linux. Hoy casi todo depende de Windows: hay que separar la captura, el encoder, el audio y la ventana.

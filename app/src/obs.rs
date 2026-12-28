@@ -651,6 +651,8 @@ pub fn export(col: &crate::scene::Collection, name: &str, canvas: (f32, f32)) ->
                 let d = if device.is_empty() { "default" } else { device.as_str() };
                 (Some(format!("AuxAudioDevice{aux}")), "wasapi_input_capture", json!({"device_id": d}))
             }
+            // OBS ya reproduce el sonido de sus videos.
+            k if k.video().is_some() => continue,
             AudioKind::App { exe } => (None, "wasapi_process_output_capture", json!({"window": format!("::{}", obs_encode(exe)), "priority": 2})),
             _ => continue,
         };

@@ -175,6 +175,10 @@ pub struct Shared {
     pub vsink: Mutex<Option<VideoSink>>,
     /// Encoder del clip vertical: recorta el medio del lienzo horizontal (9:16), mientras la repetición está prendida.
     pub csink: Mutex<Option<VideoSink>>,
+    /// Cámara virtual, si está prendida.
+    pub vcam: Mutex<Option<crate::camara::Shared>>,
+    /// Algún programa está mirando la cámara virtual.
+    pub vcam_watched: AtomicBool,
     /// Mostrar el lienzo vertical en la vista previa.
     pub vertical: AtomicBool,
     pub vpreview: Mutex<Option<ID3D11ShaderResourceView>>,
@@ -210,6 +214,8 @@ impl Shared {
             sink: Mutex::new(None),
             vsink: Mutex::new(None),
             csink: Mutex::new(None),
+            vcam: Mutex::new(None),
+            vcam_watched: AtomicBool::new(false),
             vertical: AtomicBool::new(false),
             vpreview: Mutex::new(None),
             transition_ms: AtomicU32::new(300),
@@ -498,6 +504,80 @@ fn overlay_rect(r: [f32; 4], size: [f32; 2], uv: [f32; 4], dst: [f32; 4]) -> Opt
     Some((rect, cuv))
 }
 
+/// La salida a la cámara virtual. Existe solo mientras algún programa la mira.
+struct CamOut {
+    scaler: Scaler,
+    /// Copia que puede leer el procesador. Se lee en la vuelta siguiente, para no frenar a la placa.
+    staging: ID3D11Texture2D,
+    pending: bool,
+    changed: bool,
+    sent: bool,
+    due: i64,
+}
+
+impl CamOut {
+    fn new(gpu: &Gpu, c: &Canvas) -> Result<Self> {
+        let (w, h) = (crate::camara::W as u32, crate::camara::H as u32);
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_NV12,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        let mut staging = None;
+        unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut staging))? };
+        let scaler = Scaler::new(gpu, &c.tex, (c.w, c.h, w, h, crate::camara::FPS as u32), None)?;
+        // Los programas leen las cámaras con la receta de color BT.601, aunque sean HD.
+        if let Ok(v1) = scaler.vctx.cast::<ID3D11VideoContext1>() {
+            unsafe { v1.VideoProcessorSetOutputColorSpace1(&scaler.vp, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601) };
+        }
+        Ok(Self { scaler, staging: staging.unwrap(), pending: false, changed: true, sent: false, due: 0 })
+    }
+
+    /// Hasta 30 cuadros por segundo. Si la escena no cambió, no se convierte ni se copia nada.
+    fn send(&mut self, gpu: &Gpu, out: &crate::camara::Shared, ts: i64, changed: bool) -> Result<()> {
+        const STEP: i64 = 10_000_000 / crate::camara::FPS;
+        self.changed |= changed;
+        // Con margen: a 30 fps justos, un cuadro que llega apenas antes no se saltea.
+        if ts < self.due - STEP / 4 {
+            return Ok(());
+        }
+        self.due = (self.due + STEP).max(ts);
+        if self.pending {
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            if unsafe { gpu.context.Map(&self.staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32, Some(&mut m)) }.is_err() {
+                return Ok(()); // la placa todavía no terminó: se lee en la próxima
+            }
+            let (w, h, pitch) = (crate::camara::W, crate::camara::H, m.RowPitch as usize);
+            let src = unsafe { std::slice::from_raw_parts(m.pData as *const u8, pitch * h * 3 / 2) };
+            out.write(|d| {
+                for (d, s) in d.chunks_exact_mut(w).zip(src.chunks(pitch)) {
+                    d.copy_from_slice(&s[..w]);
+                }
+            });
+            unsafe { gpu.context.Unmap(&self.staging, 0) };
+            (self.pending, self.sent) = (false, true);
+        } else if self.sent {
+            out.beat();
+        }
+        if self.changed {
+            let tex = self.scaler.convert(gpu, true)?;
+            unsafe {
+                gpu.context.CopyResource(&self.staging, &tex);
+                gpu.context.Flush();
+            }
+            (self.pending, self.changed) = (true, false);
+        }
+        Ok(())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn feed(gpu: &Gpu, src: &ID3D11Texture2D, w: u32, h: u32, slot: &mut Option<Scaler>, crop: Option<[u32; 4]>, sink: &Mutex<Option<VideoSink>>, ts: i64, primary: bool, changed: bool) -> Result<()> {
     {
@@ -544,12 +624,16 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
     let mut last_scene: Option<u64> = None;
     let mut fade_start: Option<std::time::Instant> = None;
     let mut plan = Plan::new(shared.scene.lock().unwrap().clone());
+    let mut cam_out: Option<CamOut> = None;
     // Hay que volver a dibujar aunque ninguna fuente traiga algo nuevo.
     let mut dirty = true;
 
     let mut next = clock::now_hns();
     while !shared.stop.load(Ordering::Relaxed) {
-        let fps = shared.sink.lock().unwrap().as_ref().map(|s| s.fps).unwrap_or_else(|| shared.idle_fps.load(Ordering::Relaxed)).max(1);
+        let cam = shared.vcam.lock().unwrap().as_ref().is_some_and(|c| c.watched());
+        shared.vcam_watched.store(cam, Ordering::Relaxed);
+        let idle = || shared.idle_fps.load(Ordering::Relaxed).max(if cam { crate::camara::FPS as u32 } else { 1 });
+        let fps = shared.sink.lock().unwrap().as_ref().map_or_else(idle, |s| s.fps.max(1));
         let interval = 10_000_000 / fps as i64;
         let wait = next - clock::now_hns();
         if wait > 0 {
@@ -581,7 +665,8 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
 
         // Nadie mira la ventana y no se transmite ni se graba: las capturas descansan (Windows deja
         // de copiar la pantalla para WALD) y no se dibuja nada.
-        let rest = !shared.watching.load(Ordering::Relaxed)
+        let rest = !cam
+            && !shared.watching.load(Ordering::Relaxed)
             && [&shared.sink, &shared.vsink, &shared.csink].iter().all(|s| s.lock().unwrap().is_none());
 
         // Abre lo que falta (reintenta cada 3 s lo que falló) y actualiza cada fuente una vez.
@@ -628,6 +713,9 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
         open.retain(|_, o| tick - o.last_used < keep);
 
         shared.frames.fetch_add(1, Ordering::Relaxed);
+        if !cam {
+            cam_out = None;
+        }
         if rest {
             // Al volver se dibuja todo de nuevo, sin fundido.
             dirty = true;
@@ -676,6 +764,16 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
             main.send_clip(gpu, &shared.csink, next, dirty)?;
             if let Some(v) = &mut vert {
                 v.send(gpu, &shared.vsink, next, false, dirty)?;
+            }
+            if cam {
+                if let Some(out) = shared.vcam.lock().unwrap().as_ref() {
+                    if cam_out.is_none() {
+                        cam_out = Some(CamOut::new(gpu, &main)?);
+                    }
+                    if let Some(c) = &mut cam_out {
+                        c.send(gpu, out, next, dirty)?;
+                    }
+                }
             }
             // Manda los comandos a la GPU ya: si no, el encoder espera el siguiente lote.
             if dirty {

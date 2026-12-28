@@ -5,7 +5,7 @@
 ## Antes de empezar
 
 - **Fallas e ideas:** contalas en [Issues](https://github.com/SimonvWald/WALD/issues/new/choose).
-- **Cambios grandes:** abrí primero una idea y esperá una respuesta, así no trabajás de más. Por ejemplo, la cámara virtual o Linux.
+- **Cambios grandes:** abrí primero una idea y esperá una respuesta, así no trabajás de más. Por ejemplo, la pantalla verde o la versión para Linux.
 - **Cambios chicos y arreglos:** podés mandar el pull request directo.
 
 ## Qué cuidamos

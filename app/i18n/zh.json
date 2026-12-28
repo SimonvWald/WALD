@@ -852,5 +852,18 @@
 "Pantalla completa": "全屏",
 "A medida:": "自定义：",
 "Aplicar (la página se vuelve a cargar)": "应用（网页会重新加载）",
-"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla": "拖动小方块调整大小，拖动中间移动位置"
+"Arrastrá un cuadradito para cambiar el tamaño, o el medio para moverla": "拖动小方块调整大小，拖动中间移动位置",
+"«{}» quedó debajo de las otras fuentes, así no las tapa. Para cambiar el orden, arrastrala en la lista": "“{}”已放在其他来源的下面，不会挡住它们。在列表中拖动即可调整顺序",
+"Con sonido": "带声音",
+"Este video no tiene sonido.": "这个视频没有声音。",
+"El formato más seguro es .mp4.": "最稳妥的格式是 .mp4。",
+"Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.": "视频显示时，直播和录像里能听到声音。你的扬声器不会播放：请看混音器的音量表。",
+"🎥  Cámara virtual": "🎥  虚拟摄像头",
+"🎥  Cámara prendida": "🎥  摄像头已开启",
+"🎥  Cámara en uso": "🎥  摄像头使用中",
+"En Discord o Zoom elegí la cámara «WALD». Clic para apagarla": "在 Discord 或 Zoom 中选择“WALD”摄像头。点击关闭",
+"Usá tu escena como cámara en Discord, Zoom y otros programas": "在 Discord、Zoom 等程序中把你的场景当作摄像头使用",
+"Cámara virtual apagada": "虚拟摄像头已关闭",
+"Cámara virtual prendida: en Discord o Zoom elegí la cámara «WALD». Si no aparece, cerrá y volvé a abrir ese programa.": "虚拟摄像头已开启：在 Discord 或 Zoom 中选择“WALD”摄像头。如果没有出现，请重新打开该程序。",
+"No se pudo prender la cámara virtual: {}": "无法开启虚拟摄像头：{}"
 }
