@@ -348,7 +348,10 @@ fn reorder(mut blocks: Vec<(Option<u64>, Vec<usize>)>, items: &[Item], drag: Row
 }
 
 /// Qué pasa con el sonido de un video de la escena.
-const VIDEO_SOUND_NOTE: &str = "Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.";
+/// Color de lo que está silenciado.
+const MUTED: Color32 = Color32::from_rgb(235, 75, 75);
+
+const VIDEO_SOUND_NOTE: &str = "Se escucha en el vivo, en la grabación y en tus parlantes mientras el video está en pantalla. Con 🎧, en el mezclador, elegís si lo oís vos.";
 
 /// Aviso cuando la placa no puede comprimir el video.
 const SOFT_NOTE: &str = "La placa de video no pudo comprimir, así que lo hace el procesador. Si hay otro programa grabando o transmitiendo, cerralo y empezá de nuevo. Si va a los saltos, bajá a 720p y 30 fps en Ajustes.";
@@ -499,6 +502,8 @@ struct Vivo {
     applied_layout: Option<u8>,
     /// Última vez que hubo que volver a empezar porque la placa dejó de comprimir.
     encoder_restart: Option<Instant>,
+    /// Juegos que tapan otras fuentes a propósito: no se avisa más.
+    cover_ok: HashSet<u64>,
     stats: Stats,
     last_stats: Instant,
     selected: Option<u64>,
@@ -1336,7 +1341,7 @@ impl Vivo {
             return;
         }
         let fx = if matches!(kind, AudioKind::Mic { .. }) { scene::AudioFx::voice() } else { scene::AudioFx::default() };
-        self.col.audio.push(AudioSource { id: scene::new_id(), name, kind, volume: 1.0, muted: false, fx, capture_card: false });
+        self.col.audio.push(AudioSource { id: scene::new_id(), name, kind, volume: 1.0, muted: false, fx, capture_card: false, listen: true });
         let devices = self.mic_list_now();
         fix_capture_cards(&mut self.col, &devices);
         self.changed();
@@ -2068,7 +2073,27 @@ impl Vivo {
         });
     }
 
+    /// El juego quedó encima de la cámara, el chat o las alertas: lo dice y ofrece bajarlo.
+    fn covering_note(&mut self, ui: &mut Ui) {
+        let Some((id, n)) = self.col.scene().covering().filter(|(id, _)| !self.cover_ok.contains(id)) else { return };
+        let name = self.item(id).map(|i| i.name.clone()).unwrap_or_default();
+        egui::Frame::new().fill(Color32::from_rgba_unmultiplied(240, 180, 60, 28)).corner_radius(rr(6.0)).inner_margin(6.0).show(ui, |ui| {
+            let text = if n == 1 { tf!("«{}» está tapando una fuente", name) } else { tf!("«{}» está tapando {} fuentes", name, n) };
+            ui.label(RichText::new(text).size(12.5).color(Color32::from_rgb(240, 180, 60)));
+            ui.horizontal(|ui| {
+                if ui.button(tr("Ponerlo abajo")).on_hover_text(tr("Las otras fuentes se van a ver encima del juego")).clicked() {
+                    self.col.scene_mut().sink(id);
+                    self.changed();
+                }
+                if ui.button(tr("Dejarlo así")).clicked() {
+                    self.cover_ok.insert(id);
+                }
+            });
+        });
+    }
+
     fn sources_panel(&mut self, ui: &mut Ui) {
+        self.covering_note(ui);
         let t = self.theme;
         let footer = 34.0;
         let list_h = (ui.available_height() - footer).max(40.0);
@@ -2356,8 +2381,12 @@ impl Vivo {
                         })
                         .response
                         .on_hover_text(if mic_dev.is_some() { tr("Elegir micrófono, renombrar o quitar") } else { tr("Renombrar o quitar") });
-                        let vol_db = if a.volume <= 0.0001 { "-∞".to_string() } else { format!("{:.1} dB", 20.0 * a.volume.log10()) };
-                        ui.label(RichText::new(vol_db).size(12.0).color(t.weak));
+                        if a.muted {
+                            ui.label(RichText::new(tr("Silenciado")).size(12.0).strong().color(MUTED));
+                        } else {
+                            let vol_db = if a.volume <= 0.0001 { "-∞".to_string() } else { format!("{:.1} dB", 20.0 * a.volume.log10()) };
+                            ui.label(RichText::new(vol_db).size(12.0).color(t.weak));
+                        }
                     });
                 });
                 // Medidor: de -60 dB a 0 dB, verde, amarillo y rojo como en cualquier mezclador.
@@ -2383,9 +2412,21 @@ impl Vivo {
                 seg(0.9, 1.0, Color32::from_rgb(230, 70, 70));
                 ui.horizontal(|ui| {
                     let mute_icon = if a.muted { "🔇" } else { "🔊" };
-                    if ui.add(egui::Button::new(RichText::new(mute_icon).size(14.0)).min_size(Vec2::new(28.0, 22.0))).on_hover_text(tr("Silenciar")).clicked() {
+                    let mut button = egui::Button::new(RichText::new(mute_icon).size(14.0)).min_size(Vec2::new(28.0, 22.0));
+                    if a.muted {
+                        button = button.fill(MUTED.gamma_multiply(0.45)).stroke(Stroke::new(1.0f32, MUTED));
+                    }
+                    if ui.add(button).on_hover_text(if a.muted { tr("Está silenciado: no se escucha en el vivo ni en la grabación. Tocá para prenderlo") } else { tr("Silenciar") }).clicked() {
                         a.muted = !a.muted;
                         changed = true;
+                    }
+                    if a.kind.video().is_some() {
+                        let on = a.listen;
+                        let button = egui::Button::new(RichText::new("🎧").size(14.0).color(if on { t.text } else { t.weak })).selected(on).min_size(Vec2::new(28.0, 22.0));
+                        if ui.add(button).on_hover_text(if on { tr("Lo escuchás en tus parlantes. Tocá para que suene solo en el vivo y en la grabación") } else { tr("Suena solo en el vivo y en la grabación. Tocá para escucharlo también en tus parlantes") }).clicked() {
+                            a.listen = !on;
+                            changed = true;
+                        }
                     }
                     ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(60.0);
                     if ui.add(egui::Slider::new(&mut a.volume, 0.0..=2.0).show_value(false)).on_hover_text(tr("Volumen (el centro es 0 dB)")).changed() {
@@ -3976,6 +4017,7 @@ pub fn run(go_live: bool) -> Result<()> {
             theme,
             applied_layout: None,
             encoder_restart: None,
+            cover_ok: HashSet::new(),
             stats: Stats::default(),
             last_stats: Instant::now() - Duration::from_secs(5),
             selected: None,

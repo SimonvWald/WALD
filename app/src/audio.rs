@@ -221,6 +221,51 @@ enum Input {
     Video(crate::media::VideoSound),
 }
 
+/// Los parlantes de quien usa WALD, para que oiga los videos de la escena.
+struct Speaker {
+    client: IAudioClient,
+    render: IAudioRenderClient,
+    size: u32,
+}
+
+/// Muestras que se juntan antes de empezar a sonar: el hilo del audio las trae cada 20 ms.
+const CUSHION: u32 = 48_000 * 6 / 100;
+
+impl Speaker {
+    fn open() -> Result<Self> {
+        unsafe {
+            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).context("no hay parlantes")?;
+            let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 5_000_000, 0, &wave_format(), None)?;
+            let render: IAudioRenderClient = client.GetService()?;
+            let size = client.GetBufferSize()?;
+            client.Start()?;
+            Ok(Self { client, render, size })
+        }
+    }
+
+    fn play(&self, pcm: &[i16], gain: f32) -> Result<()> {
+        unsafe {
+            let queued = self.client.GetCurrentPadding()?;
+            let silence = if queued == 0 { CUSHION } else { 0 };
+            let frames = ((pcm.len() / CH) as u32).min((self.size - queued).saturating_sub(silence));
+            if frames == 0 {
+                return Ok(());
+            }
+            let p = self.render.GetBuffer(silence + frames)? as *mut i16;
+            let out = std::slice::from_raw_parts_mut(p, (silence + frames) as usize * CH);
+            let (quiet, sound) = out.split_at_mut(silence as usize * CH);
+            quiet.fill(0);
+            for (o, s) in sound.iter_mut().zip(pcm) {
+                *o = (*s as f32 * gain).clamp(-32768.0, 32767.0) as i16;
+            }
+            self.render.ReleaseBuffer(silence + frames, 0)?;
+        }
+        Ok(())
+    }
+}
+
 struct Source {
     id: u64,
     kind: AudioKind,
@@ -235,6 +280,10 @@ struct Source {
     peak: i16,
     fx: crate::fx::Fx,
     fx_out: Vec<i16>,
+    /// Volumen con el que suena en los parlantes (solo los videos); None: no suena.
+    listen: Option<f32>,
+    speaker: Option<Speaker>,
+    speaker_retry: i64,
 }
 
 impl Source {
@@ -291,7 +340,7 @@ impl Source {
         let now = clock::now_hns();
         // Arranca alineada al reloj común, para no desfasarse de las demás.
         let written = now * RATE / 10_000_000 - RATE / 10;
-        Self { id, kind: kind.clone(), input, pid, qpc, buf: VecDeque::new(), written, last_packet: now, peak: 0, fx: crate::fx::Fx::new(), fx_out: Vec::new() }
+        Self { id, kind: kind.clone(), input, pid, qpc, buf: VecDeque::new(), written, last_packet: now, peak: 0, fx: crate::fx::Fx::new(), fx_out: Vec::new(), listen: None, speaker: None, speaker_retry: 0 }
     }
 
     /// Acomoda un pedazo de sonido que va en la posición `pos`: rellena el hueco anterior con
@@ -304,6 +353,25 @@ impl Source {
         }
         // Llegaron muestras que ya rellenamos: se descarta el solapamiento.
         if drift < -RATE / 50 { (-drift).min(frames) as usize } else { 0 }
+    }
+
+    /// Hace sonar un pedazo de un video en los parlantes. Se abren recién cuando hay algo que oír.
+    fn hear(&mut self, pcm: &[i16], now: i64) {
+        let Some(gain) = self.listen else {
+            self.speaker = None;
+            return;
+        };
+        if self.speaker.is_none() && now >= self.speaker_retry {
+            self.speaker_retry = now + 30_000_000;
+            match Speaker::open() {
+                Ok(s) => self.speaker = Some(s),
+                Err(e) => log::warn!("no se puede oír el video en los parlantes: {e:#}"),
+            }
+        }
+        // Si cambiaron los parlantes o se desenchufaron, se vuelven a abrir.
+        if self.speaker.as_ref().is_some_and(|s| s.play(pcm, gain).is_err()) {
+            self.speaker = None;
+        }
     }
 
     /// Agrega muestras al búfer pasando por los efectos (si hay).
@@ -349,6 +417,7 @@ impl Source {
                 let skip = self.place(pos, (pcm.len() / CH) as i64);
                 self.push(&pcm[skip * CH..]);
                 self.last_packet = now;
+                self.hear(&pcm[skip * CH..], now);
             }
         }
         let wasapi = if let Input::Wasapi(c, _) = &self.input { Some(c.clone()) } else { None };
@@ -784,9 +853,16 @@ pub fn run(shared: Arc<Shared>) -> Result<()> {
 
         // El supresor de ruido es lo que más CPU usa del audio: corre solo si el audio va a algún
         // lado (vivo, grabación) o si WALD está al frente. Un micrófono silenciado no se procesa.
-        needed = !shared.hubs.lock().unwrap().is_empty() || shared.tracks.lock().unwrap().is_some() || shared.listening.load(Ordering::Relaxed);
+        // Si ya se captura todo lo que suena en la PC, el video entra por ahí: sumarlo otra vez se
+        // oiría doble.
+        let desktop = config.iter().any(|c| c.kind == AudioKind::Desktop && !c.muted && c.volume > 0.0 && open.iter().any(|s| s.id == c.id));
+        needed = open.iter().any(|s| s.speaker.is_some()) || !shared.hubs.lock().unwrap().is_empty() || shared.tracks.lock().unwrap().is_some() || shared.listening.load(Ordering::Relaxed);
         for s in &mut open {
             if let Some(c) = config.iter().find(|c| c.id == s.id) {
+                s.listen = (c.listen && !c.muted && c.kind.video().is_some()).then_some(c.volume);
+                if s.speaker.is_some() && (s.listen.is_none() || now - s.last_packet > 20_000_000) {
+                    s.speaker = None;
+                }
                 if c.muted {
                     s.fx.configure(&Default::default());
                 } else if !needed && c.fx.denoise {
@@ -866,10 +942,13 @@ pub fn run(shared: Arc<Shared>) -> Result<()> {
             for s in &mut open {
                 let c = config.iter().find(|c| c.id == s.id);
                 let gain = c.map_or(1.0, |c| if c.muted { 0.0 } else { c.volume });
+                let twice = desktop && s.speaker.is_some();
                 let mut own = if keep { Vec::with_capacity(AAC_FRAME * CH) } else { Vec::new() };
                 for (m, v) in mix.iter_mut().zip(s.buf.drain(..AAC_FRAME * CH)) {
                     let x = v as f32 * gain;
-                    *m += x;
+                    if !twice {
+                        *m += x;
+                    }
                     if keep {
                         own.push(x.clamp(-32768.0, 32767.0) as i16);
                     }
@@ -941,7 +1020,7 @@ mod tests {
     }
 
     fn src(id: u64, name: &str) -> AudioSource {
-        AudioSource { id, name: name.into(), kind: AudioKind::Desktop, volume: 1.0, muted: false, fx: Default::default(), capture_card: false }
+        AudioSource { id, name: name.into(), kind: AudioKind::Desktop, volume: 1.0, muted: false, fx: Default::default(), capture_card: false, listen: true }
     }
 
     #[test]

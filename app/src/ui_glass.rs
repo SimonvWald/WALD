@@ -1232,7 +1232,7 @@ impl Vivo {
         if mics.is_empty() {
             ui.label(RichText::new(tr("No hay micrófono en el audio.")).color(t.weak));
             if ui.button(tr("🎤  Agregar micrófono")).clicked() {
-                self.col.audio.push(scene::AudioSource { id: scene::new_id(), name: tr("Micrófono").into(), kind: AudioKind::Mic { device: String::new() }, volume: 1.0, muted: false, fx: scene::AudioFx::voice(), capture_card: false });
+                self.col.audio.push(scene::AudioSource { id: scene::new_id(), name: tr("Micrófono").into(), kind: AudioKind::Mic { device: String::new() }, volume: 1.0, muted: false, fx: scene::AudioFx::voice(), capture_card: false, listen: true });
                 self.changed();
             }
             return;

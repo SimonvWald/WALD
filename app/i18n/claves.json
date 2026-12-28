@@ -688,7 +688,6 @@
 "Con sonido",
 "Este video no tiene sonido.",
 "El formato más seguro es .mp4.",
-"Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.",
 "🎥  Cámara virtual",
 "🎥  Cámara prendida",
 "🎥  Cámara en uso",
@@ -716,5 +715,16 @@
 "Más alto: el contorno queda más difuso",
 "Sacar reflejo",
 "Quita el tinte que deja la tela en el pelo y la ropa",
-"No se guardó la grabación: no llegó ningún cuadro de video."
+"No se guardó la grabación: no llegó ningún cuadro de video.",
+"«{}» está tapando una fuente",
+"«{}» está tapando {} fuentes",
+"Ponerlo abajo",
+"Las otras fuentes se van a ver encima del juego",
+"Dejarlo así",
+"Silenciado",
+"Está silenciado: no se escucha en el vivo ni en la grabación. Tocá para prenderlo",
+"Lo escuchás en tus parlantes. Tocá para que suene solo en el vivo y en la grabación",
+"Suena solo en el vivo y en la grabación. Tocá para escucharlo también en tus parlantes",
+"Se escucha en el vivo, en la grabación y en tus parlantes mientras el video está en pantalla. Con 🎧, en el mezclador, elegís si lo oís vos.",
+"El juego está en pantalla completa y Windows no deja capturarlo. En las opciones del juego, elegí modo ventana."
 ]

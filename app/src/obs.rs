@@ -396,7 +396,7 @@ fn add_audio(out: &mut Imported, name: &str, kind: AudioKind, volume: f32, muted
         return;
     }
     let fx = if matches!(kind, AudioKind::Mic { .. }) { AudioFx::voice() } else { AudioFx::default() };
-    out.audio.push(AudioSource { id: new_id(), name: name.to_string(), kind, volume: volume.clamp(0.0, 4.0), muted, fx, capture_card: false });
+    out.audio.push(AudioSource { id: new_id(), name: name.to_string(), kind, volume: volume.clamp(0.0, 4.0), muted, fx, capture_card: false, listen: true });
 }
 
 fn skip(out: &mut Imported, what: &str) {
@@ -857,8 +857,8 @@ mod tests {
     #[test]
     fn ida_y_vuelta_con_obs() {
         let mut col = crate::scene::Collection { scenes: vec![Scene::new("Juego"), Scene::new("Charla")], current: 0, audio: Vec::new() };
-        col.audio.push(AudioSource { id: 1, name: "Escritorio".into(), kind: AudioKind::Desktop, volume: 0.8, muted: false, fx: AudioFx::default(), capture_card: false });
-        col.audio.push(AudioSource { id: 2, name: "Discord".into(), kind: AudioKind::App { exe: "Discord.exe".into() }, volume: 1.0, muted: false, fx: AudioFx::default(), capture_card: false });
+        col.audio.push(AudioSource { id: 1, name: "Escritorio".into(), kind: AudioKind::Desktop, volume: 0.8, muted: false, fx: AudioFx::default(), capture_card: false, listen: true });
+        col.audio.push(AudioSource { id: 2, name: "Discord".into(), kind: AudioKind::App { exe: "Discord.exe".into() }, volume: 1.0, muted: false, fx: AudioFx::default(), capture_card: false, listen: true });
         let screen = Item { id: 3, name: "Pantalla".into(), source: Source::Monitor { index: 0 }, visible: true, locked: false, folder: None, rect: [0.0, 0.0, 1920.0, 1080.0], crop: [0.0; 4], vrect: None, look: Default::default() };
         let cam = Item { id: 4, name: "Cámara".into(), source: Source::Camera { name: "Logi C270".into(), link: "x".into() }, visible: true, locked: false, folder: None, rect: [1440.0, 760.0, 480.0, 270.0], crop: [0.0; 4], vrect: None, look: Default::default() };
         col.scenes[0].items = vec![cam.clone(), screen.clone()];

@@ -855,7 +855,6 @@
 "Con sonido": "带声音",
 "Este video no tiene sonido.": "这个视频没有声音。",
 "El formato más seguro es .mp4.": "最稳妥的格式是 .mp4。",
-"Se escucha en el vivo y en la grabación mientras el video está en pantalla. Vos no lo oís por los parlantes: mirá el medidor del mezclador.": "视频显示时，直播和录像里能听到声音。你的扬声器不会播放：请看混音器的音量表。",
 "🎥  Cámara virtual": "🎥  虚拟摄像头",
 "🎥  Cámara prendida": "🎥  摄像头已开启",
 "🎥  Cámara en uso": "🎥  摄像头使用中",
@@ -883,5 +882,16 @@
 "Más alto: el contorno queda más difuso": "数值越高，轮廓越柔和",
 "Sacar reflejo": "去除反光",
 "Quita el tinte que deja la tela en el pelo y la ropa": "去除幕布在头发和衣服上留下的色调",
-"No se guardó la grabación: no llegó ningún cuadro de video.": "录制未保存：没有收到任何视频画面。"
+"No se guardó la grabación: no llegó ningún cuadro de video.": "录制未保存：没有收到任何视频画面。",
+"«{}» está tapando una fuente": "“{}”遮住了一个来源",
+"«{}» está tapando {} fuentes": "“{}”遮住了 {} 个来源",
+"Ponerlo abajo": "放到下面",
+"Las otras fuentes se van a ver encima del juego": "其他来源会显示在游戏上方",
+"Dejarlo así": "保持不变",
+"Silenciado": "已静音",
+"Está silenciado: no se escucha en el vivo ni en la grabación. Tocá para prenderlo": "已静音：直播和录制中都听不到。点击开启",
+"Lo escuchás en tus parlantes. Tocá para que suene solo en el vivo y en la grabación": "你能从扬声器听到。点击后只在直播和录制中播放",
+"Suena solo en el vivo y en la grabación. Tocá para escucharlo también en tus parlantes": "只在直播和录制中播放。点击后也从扬声器播放",
+"Se escucha en el vivo, en la grabación y en tus parlantes mientras el video está en pantalla. Con 🎧, en el mezclador, elegís si lo oís vos.": "视频显示时，直播、录制和你的扬声器都会播放它的声音。在混音器中用 🎧 选择你自己是否听到。",
+"El juego está en pantalla completa y Windows no deja capturarlo. En las opciones del juego, elegí modo ventana.": "游戏处于全屏模式，Windows 不允许捕获。请在游戏选项中选择窗口模式。"
 }

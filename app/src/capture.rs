@@ -384,6 +384,8 @@ struct Open {
     last_used: u64,
     /// Tamaño que ya se le informó a la interfaz.
     size: Option<(u32, u32)>,
+    /// Ya se avisó el problema que cuenta la fuente.
+    warned: bool,
 }
 
 /// La escena con las claves de sus fuentes ya armadas: armarlas cuesta (los textos y las alertas
@@ -683,7 +685,7 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                     Ok(src) => {
                         failed.remove(key);
                         shared.errors.lock().unwrap().remove(key);
-                        open.insert(key.clone(), Open { src, last_used: 0, size: None });
+                        open.insert(key.clone(), Open { src, last_used: 0, size: None, warned: false });
                         dirty = true;
                     }
                     Err(e) => {
@@ -703,6 +705,15 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                 match o.src.update(gpu, cursor) {
                     Ok(changed) => dirty |= changed,
                     Err(e) => log::debug!("{}: {e:#}", item.name),
+                }
+                let warning = o.src.warning();
+                if warning.is_some() != o.warned {
+                    o.warned = !o.warned;
+                    let mut errors = shared.errors.lock().unwrap();
+                    match warning {
+                        Some(w) => drop(errors.insert(key.clone(), w.into())),
+                        None => drop(errors.remove(key)),
+                    }
                 }
                 let size = o.src.view().map(|(_, w, h)| (w, h));
                 if size.is_some() && size != o.size {
@@ -813,7 +824,7 @@ mod tests {
         let cam = Source::Camera { name: "c".into(), link: "x".into() };
         let mut scene = Scene::new("s");
         scene.items = vec![half(0.0, cam.clone()), half(960.0, color.clone())];
-        let open: HashMap<String, Open> = [&cam, &color].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, &color).unwrap(), last_used: 0, size: None })).collect();
+        let open: HashMap<String, Open> = [&cam, &color].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, &color).unwrap(), last_used: 0, size: None, warned: false })).collect();
         canvas.draw(&gpu, &quad, &Plan::new(Arc::new(scene)), &open, None);
         let px = |x: u32| unsafe {
             let mut d = D3D11_TEXTURE2D_DESC::default();

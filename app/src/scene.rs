@@ -488,6 +488,26 @@ impl Scene {
         self.items.insert(at, item);
         at > 0
     }
+
+    /// El juego o la pantalla que tapa a otras fuentes (cámara, chat, alertas…), y a cuántas.
+    pub fn covering(&self) -> Option<(u64, usize)> {
+        let shown: Vec<&Item> = self.items.iter().filter(|i| self.shown(i)).collect();
+        let at = shown.iter().position(|i| matches!(i.source, Source::Window { .. } | Source::Monitor { .. }) && i.fills_canvas())?;
+        let n = shown[at + 1..].iter().filter(|i| !i.is_backdrop()).count();
+        (n > 0).then_some((shown[at].id, n))
+    }
+
+    /// Manda una fuente debajo de todas las que van encima de un juego.
+    pub fn sink(&mut self, id: u64) {
+        let Some(from) = self.items.iter().position(|i| i.id == id) else { return };
+        let mut item = self.items.remove(from);
+        item.folder = None;
+        let mut at = self.items.iter().rposition(|i| !i.is_backdrop()).map_or(0, |n| n + 1);
+        while at > 0 && at < self.items.len() && self.items[at].folder.is_some() && self.items[at - 1].folder == self.items[at].folder {
+            at += 1;
+        }
+        self.items.insert(at, item);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -539,6 +559,9 @@ pub struct AudioSource {
     /// manda lo que elija la persona).
     #[serde(default, rename = "capturadora", skip_serializing_if = "std::ops::Not::not")]
     pub capture_card: bool,
+    /// El sonido de un video: si además suena en los parlantes de quien usa WALD.
+    #[serde(default = "yes", rename = "en_parlantes", skip_serializing_if = "Clone::clone")]
+    pub listen: bool,
 }
 
 impl AudioSource {
@@ -627,8 +650,8 @@ impl Default for Collection {
             scenes: vec![scene],
             current: 0,
             audio: vec![
-                AudioSource { id: new_id(), name: tr("Sonido del escritorio").into(), kind: AudioKind::Desktop, volume: 1.0, muted: false, fx: AudioFx::default(), capture_card: false },
-                AudioSource { id: new_id(), name: tr("Micrófono").into(), kind: AudioKind::Mic { device: String::new() }, volume: 1.0, muted: false, fx: AudioFx::voice(), capture_card: false },
+                AudioSource { id: new_id(), name: tr("Sonido del escritorio").into(), kind: AudioKind::Desktop, volume: 1.0, muted: false, fx: AudioFx::default(), capture_card: false, listen: true },
+                AudioSource { id: new_id(), name: tr("Micrófono").into(), kind: AudioKind::Mic { device: String::new() }, volume: 1.0, muted: false, fx: AudioFx::voice(), capture_card: false, listen: true },
             ],
         }
     }
@@ -758,7 +781,7 @@ mod tests {
         // Un WALD anterior lo lee como una aplicación que no está abierta.
         assert!(serde_json::to_string(&k).unwrap().contains("\"tipo\":\"aplicacion\""));
         let mut c = Collection::default();
-        let a = |id, kind| AudioSource { id, name: String::new(), kind, volume: 1.0, muted: false, fx: Default::default(), capture_card: false };
+        let a = |id, kind| AudioSource { id, name: String::new(), kind, volume: 1.0, muted: false, fx: Default::default(), capture_card: false, listen: true };
         c.audio = vec![a(1, AudioKind::Desktop), a(2, k)];
         c.scenes.push(Scene::new("otra"));
         c.scenes.last_mut().unwrap().items.push(it(7, Source::Video { path: "C:\\v\\espera.mp4".into(), looped: true }, [0.0, 0.0, 1920.0, 1080.0], None));
@@ -817,9 +840,41 @@ mod tests {
     }
 
     #[test]
+    fn el_juego_que_tapa_va_abajo() {
+        let it = |id, source: Source, folder| Item { id, name: String::new(), source, visible: true, locked: false, folder, rect: [0.0, 0.0, 1920.0, 1080.0], crop: [0.0; 4], vrect: None, look: Default::default() };
+        let game = Source::Window { exe: "juego.exe".into(), title: String::new(), cursor: false };
+        let cam = || Source::Camera { name: String::new(), link: String::new() };
+        let mut s = Scene::new("a");
+        s.folders.push(Folder { id: 50, name: String::new(), visible: true, open: true });
+        s.items = vec![it(1, game, None), it(2, cam(), None), it(3, cam(), Some(50)), it(4, cam(), Some(50)), it(5, Source::Color { rgba: [0; 4] }, None)];
+        assert_eq!(s.covering(), Some((1, 3)));
+        s.sink(1);
+        assert_eq!(s.items.iter().map(|i| i.id).collect::<Vec<_>>(), [2, 3, 4, 1, 5]);
+        assert_eq!(s.covering(), None);
+        // Escondido no tapa nada, y achicado tampoco.
+        s.items.swap(0, 3);
+        assert!(s.covering().is_some());
+        s.items[0].visible = false;
+        assert_eq!(s.covering(), None);
+        s.items[0].visible = true;
+        s.items[0].rect = [0.0, 0.0, 800.0, 450.0];
+        assert_eq!(s.covering(), None);
+    }
+
+    #[test]
+    fn los_parlantes_se_guardan_solo_si_se_apagan() {
+        let mut a: AudioSource = serde_json::from_str(r#"{"id":1,"name":"v","kind":{"tipo":"escritorio"}}"#).unwrap();
+        assert!(a.listen);
+        assert!(serde_json::to_value(&a).unwrap().get("en_parlantes").is_none());
+        a.listen = false;
+        let b: AudioSource = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+        assert!(!b.listen);
+    }
+
+    #[test]
     fn la_capturadora_va_sin_efectos_de_voz() {
         // Como la guardaba la 1.0.7: sin el campo nuevo y con los efectos de micrófono.
-        let mut v = serde_json::to_value(AudioSource { id: 1, name: "Capturadora".into(), kind: AudioKind::Mic { device: "x".into() }, volume: 1.0, muted: false, fx: AudioFx::voice(), capture_card: false }).unwrap();
+        let mut v = serde_json::to_value(AudioSource { id: 1, name: "Capturadora".into(), kind: AudioKind::Mic { device: "x".into() }, volume: 1.0, muted: false, fx: AudioFx::voice(), capture_card: false, listen: true }).unwrap();
         assert!(v.get("capturadora").is_none());
         let mut a: AudioSource = serde_json::from_value(v.clone()).unwrap();
         assert!(a.set_capture_card(true));

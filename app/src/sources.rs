@@ -3,6 +3,7 @@
 
 use crate::capture::Gpu;
 use crate::gfx;
+use crate::i18n::tr;
 use crate::scene::Source;
 use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +44,10 @@ pub trait VideoSource {
     /// `update` la retoma. Devuelve false si esta fuente no descansa (hay que seguir actualizándola).
     fn rest(&mut self) -> bool {
         false
+    }
+    /// Un problema para contarle a la persona, aunque la fuente siga abierta.
+    fn warning(&self) -> Option<&str> {
+        None
     }
     /// Si el alfa de la textura no significa nada (se dibuja opaca).
     fn opaque(&self) -> bool {
@@ -248,6 +253,8 @@ pub struct MonitorSource {
     retry_at: std::time::Instant,
     /// Todavía no llegó ninguna imagen desde que se empezó a duplicar.
     fresh: bool,
+    /// Veces que Windows cortó la captura.
+    losses: u32,
 }
 
 impl MonitorSource {
@@ -264,6 +271,7 @@ impl MonitorSource {
             cursor: Cursor::default(),
             retry_at: std::time::Instant::now(),
             fresh: true,
+            losses: 0,
         })
     }
 }
@@ -276,7 +284,7 @@ impl VideoSource for MonitorSource {
                 return Ok(false);
             }
             self.retry_at = std::time::Instant::now() + std::time::Duration::from_millis(500);
-            let (d, w, h) = duplicate(gpu, &self.output)?;
+            let (d, w, h) = duplicate(gpu, &self.output).inspect_err(|_| self.losses += 1)?;
             if (w, h) != (self.desktop.w, self.desktop.h) {
                 self.desktop = Target::new(gpu, w, h, false)?;
             }
@@ -308,7 +316,11 @@ impl VideoSource for MonitorSource {
             }
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
             Err(e) => {
-                log::warn!("captura de pantalla interrumpida ({}), reintentando", e.message());
+                self.losses += 1;
+                // Con un juego en pantalla completa exclusiva se corta dos veces por segundo.
+                if self.losses <= 3 {
+                    log::warn!("captura de pantalla interrumpida ({}), reintentando", e.message());
+                }
                 self.dupl = None;
             }
         }
@@ -460,6 +472,40 @@ struct Full {
     active: bool,
 }
 
+/// Hay juegos (los que dibujan con OpenGL, como Stardew Valley) a los que la placa les da la pantalla
+/// entera para ellos solos cuando su ventana mide justo lo mismo: Windows no puede capturar ni la
+/// ventana ni la pantalla. Con un píxel más de alto, que queda afuera, vuelven al modo normal. Es
+/// cambiarle el tamaño a una ventana: no se toca nada adentro del juego.
+struct Stretched {
+    hwnd: isize,
+    /// Alto original: la fila de más no se muestra.
+    height: u32,
+    at: std::time::Instant,
+    times: u32,
+}
+
+/// Juegos con un anticheat estricto: a su ventana no se le cambia nada, solo se avisa.
+fn hands_off(exe: &str) -> bool {
+    let e = exe.to_lowercase();
+    crate::optim::is_protected(&e) || ["valorant", "league of legends", "leagueclient", "tftclient"].iter().any(|n| e.starts_with(n))
+}
+
+/// Le suma a la ventana un píxel de alto, solo si mide exactamente lo mismo que su pantalla.
+/// Devuelve el alto que tenía.
+fn stretch(hwnd: HWND) -> Result<u32> {
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(hwnd, &mut r)?;
+        let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() || m.rcMonitor != r {
+            bail!("la ventana no mide lo mismo que la pantalla");
+        }
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        SetWindowPos(hwnd, None, r.left, r.top, w, h + 1, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)?;
+        Ok(h as u32)
+    }
+}
+
 struct Wgc {
     hwnd: HWND,
     pool: Direct3D11CaptureFramePool,
@@ -483,6 +529,8 @@ pub struct WindowSource {
     looked: std::time::Instant,
     full: Option<Full>,
     full_retry: std::time::Instant,
+    stretched: Option<Stretched>,
+    blocked: bool,
     #[cfg(test)]
     exclusive: Option<u32>,
 }
@@ -500,6 +548,8 @@ impl WindowSource {
             looked: now,
             full: None,
             full_retry: now,
+            stretched: None,
+            blocked: false,
             #[cfg(test)]
             exclusive: None,
             exe: exe.into(),
@@ -576,11 +626,20 @@ impl WindowSource {
             self.full_retry = now + std::time::Duration::from_secs(5);
             match MonitorSource::new(gpu, index) {
                 Ok(src) => self.full = Some(Full { src, since: now, changes: 0, active: false }),
-                Err(e) => log::debug!("pantalla completa de {}: {e:#}", self.exe),
+                Err(e) => {
+                    log::debug!("pantalla completa de {}: {e:#}", self.exe);
+                    self.release_screen(hwnd);
+                }
             }
         }
         let Some(f) = &mut self.full else { return false };
         let changed = f.src.update(gpu, f.active && self.cursor).unwrap_or(false);
+        // Un cambio de modo de pantalla la corta una vez; la pantalla exclusiva, siempre.
+        if f.src.losses >= 3 && f.changes < 8 {
+            self.full = None;
+            self.release_screen(hwnd);
+            return false;
+        }
         if f.active {
             return changed;
         }
@@ -594,6 +653,42 @@ impl WindowSource {
             self.full = None;
         }
         false
+    }
+}
+
+impl WindowSource {
+    /// Saca al juego de la pantalla exclusiva (ver `Stretched`). Si vuelve a ponerse igual, prueba
+    /// pocas veces y espaciado, para no pelearse con él.
+    fn release_screen(&mut self, hwnd: HWND) {
+        let now = std::time::Instant::now();
+        let id = hwnd.0 as isize;
+        let (times, before) = match &self.stretched {
+            // La vez anterior sirvió y el juego volvió a pantalla completa: se empieza de cero.
+            Some(s) if s.hwnd == id && self.last_frame > s.at + QUIET => (1, s.height),
+            Some(s) if s.hwnd == id && (s.times >= 3 || now - s.at < QUIET * 4) => return,
+            Some(s) if s.hwnd == id => (s.times + 1, s.height),
+            _ => (1, 0),
+        };
+        if hands_off(&self.exe) {
+            self.stretched = Some(Stretched { hwnd: id, height: 0, at: now, times: 3 });
+            return;
+        }
+        let height = match stretch(hwnd) {
+            Ok(h) => {
+                log::info!("{} tenía la pantalla para él solo: se le suma un píxel de alto para poder capturarlo", self.exe);
+                h
+            }
+            Err(e) => {
+                log::warn!("no se pudo sacar a {} de la pantalla completa exclusiva: {e:#}", self.exe);
+                before
+            }
+        };
+        self.stretched = Some(Stretched { hwnd: id, height, at: now, times });
+    }
+
+    /// Se probó sacarlo y no llegó ninguna imagen desde entonces.
+    fn is_blocked(&self, hwnd: HWND) -> bool {
+        self.full.as_ref().is_none_or(|f| !f.active) && self.stretched.as_ref().is_some_and(|s| s.hwnd == hwnd.0 as isize && s.at.elapsed() > QUIET * 2 && self.last_frame < s.at)
     }
 }
 
@@ -634,12 +729,21 @@ impl VideoSource for WindowSource {
         }
         let Some(frame) = latest else {
             let hwnd = w.hwnd;
-            return Ok(self.last_frame.elapsed() > QUIET && self.unfreeze(gpu, hwnd));
+            if self.last_frame.elapsed() <= QUIET {
+                return Ok(false);
+            }
+            let changed = self.unfreeze(gpu, hwnd);
+            self.blocked = self.is_blocked(hwnd);
+            return Ok(changed);
         };
         self.last_frame = std::time::Instant::now();
         self.full = None;
+        self.blocked = false;
         let size = frame.ContentSize()?;
-        let (cw, ch) = (size.Width.max(1) as u32, size.Height.max(1) as u32);
+        let (cw, mut ch) = (size.Width.max(1) as u32, size.Height.max(1) as u32);
+        if self.stretched.as_ref().is_some_and(|s| s.hwnd == w.hwnd.0 as isize && s.height + 1 == ch) {
+            ch -= 1;
+        }
         unsafe {
             let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
             let tex: ID3D11Texture2D = access.GetInterface()?;
@@ -666,6 +770,10 @@ impl VideoSource for WindowSource {
             return f.src.view();
         }
         self.target.as_ref().map(|t| (&t.srv, t.w, t.h))
+    }
+
+    fn warning(&self) -> Option<&str> {
+        self.blocked.then(|| tr("El juego está en pantalla completa y Windows no deja capturarlo. En las opciones del juego, elegí modo ventana."))
     }
 
     fn overlay(&self) -> Option<(&ID3D11ShaderResourceView, [f32; 4])> {
@@ -1110,6 +1218,14 @@ mod tests {
     }
 
     /// Necesita una ventana de python «Inicio» que se mueva en la pantalla WALD_PRUEBA_PANTALLA.
+    #[test]
+    fn no_se_toca_a_los_juegos_de_riot() {
+        for e in ["VALORANT-Win64-Shipping.exe", "League of Legends.exe", "TFTClient-Win64-Shipping.exe"] {
+            assert!(hands_off(e), "{e}");
+        }
+        assert!(!hands_off("Stardew Valley.exe") && !hands_off("StardewModdingAPI.exe"));
+    }
+
     #[test]
     #[ignore]
     fn pantalla_completa_exclusiva() {
