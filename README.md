@@ -12,6 +12,18 @@ Si aparece «Windows protegió tu PC», es porque la app es nueva y no está fir
 
 El código está en [`app`](app), con los pasos para compilarlo. Si querés ayudar, leé [cómo colaborar](CONTRIBUTING.md).
 
+## Buscamos ayuda: que gaste menos al transmitir
+
+WALD corre al lado de un juego, así que cada punto de procesador, de placa y cada MB de memoria cuentan. **Cualquier ayuda para optimizarlo y que gaste menos al transmitir o grabar es bienvenida**, aunque sea chica: un cambio en el código, una medición en tu PC o una idea.
+
+Lo que más sirve:
+
+- **Código:** captura, dibujo de la escena, compresión y mezcla de audio. Contá cuánto gastaba antes y cuánto después.
+- **Mediciones:** sobre todo en PCs con pocos recursos, con dos placas de video o con placas Intel y NVIDIA.
+- **Ideas:** [contala acá](https://github.com/SimonvWald/WALD/issues/new/choose) y la charlamos antes de que te pongas a programar.
+
+*Any help to make WALD use less CPU, GPU or memory while streaming is welcome. Spanish or English.*
+
 ## Licencia
 
 El código es libre, con licencia [GPL-3.0 o posterior](LICENSE): lo podés usar, estudiar y cambiar. Si distribuís una versión modificada, tenés que compartir también su código con la misma licencia.

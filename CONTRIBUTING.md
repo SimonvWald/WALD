@@ -14,6 +14,16 @@
 2. **Que nadie tenga que configurar de nuevo.** Los ajustes y las escenas de versiones anteriores se tienen que seguir leyendo.
 3. **Que sea seguro.** Las claves no se escriben en el registro ni se mandan a otro lado. WALD no inyecta nada en los juegos ni toca su memoria.
 
+## Lo que más buscamos: optimizar
+
+Todo lo que haga que WALD gaste menos procesador, placa o memoria al transmitir y grabar es bienvenido. Para que se pueda comparar, contá:
+
+- tu PC (procesador, placa, memoria y versión de Windows) y qué juego tenías abierto;
+- la misma prueba antes y después del cambio, con la misma escena, resolución y cuadros por segundo;
+- si cambia algo de lo que se ve o se escucha.
+
+Si no programás, una medición de tu PC también ayuda.
+
 ## El pull request
 
 - Un tema por pull request, con una explicación corta de qué cambia y cómo lo probaste.
