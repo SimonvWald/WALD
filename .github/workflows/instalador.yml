@@ -1,0 +1,41 @@
+name: Armar instalador
+
+# Arma WALD-Instalar.msi en GitHub, solo con el código de este repositorio.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preparar Rust
+        run: |
+          rustup toolchain install 1.100.1-x86_64-pc-windows-gnu --profile minimal
+          rustup default 1.100.1-x86_64-pc-windows-gnu
+      - name: Compilar la cámara virtual
+        run: bash scripts/armar-camara.sh
+      - name: Compilar WALD
+        run: bash armar-publico.sh salida
+      - name: Armar el .msi
+        run: |
+          VER="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          python scripts/msi.py salida/WALD.exe "$VER" salida/WALD-Instalar.msi
+          sha256sum salida/WALD.exe salida/WALD-Instalar.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WALD-Instalar
+          path: app/salida/WALD-Instalar.msi
+          if-no-files-found: error
