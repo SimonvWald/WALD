@@ -565,7 +565,7 @@ fn text_mask(title: &str, a: &Alert, w: i32, h: i32) -> Vec<(u8, u8)> {
             let prev = SelectObject(dc, font);
             let mut t: Vec<u16> = text.chars().take(40).collect::<String>().encode_utf16().collect();
             let mut rc = windows::Win32::Foundation::RECT { left: 40, top: *top - size / 2 - 4, right: w - 30, bottom: *top + size / 2 + 12 };
-            DrawTextW(dc, &mut t, &mut rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            crate::media::draw_text(dc, &mut t, &mut rc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(dc, prev);
             let _ = DeleteObject(font);
             let src = std::slice::from_raw_parts(bits as *const u8, total * 4);
@@ -729,6 +729,13 @@ impl VideoSource for AlertSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alerta_sin_letras() {
+        // Un texto vacío cerraba WALD entero.
+        let a = Alert { kind: Kind::Follow, user: String::new(), detail: String::new() };
+        assert!(text_mask("", &a, 640, 160).iter().all(|m| m.0 == 0));
+    }
 
     #[test]
     fn eventos_de_kick() {

@@ -1,6 +1,6 @@
 [package]
 name = "vivo"
-version = "1.0.13"
+version = "1.0.14"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Multistream nativo para Windows: un solo encode por hardware, varios destinos RTMP."
@@ -74,6 +74,8 @@ features = [
     "Win32_System_Registry",
     "Win32_Media_KernelStreaming",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
     "Win32_Graphics_Dwm",
     "Win32_UI_Input_Ime",
     "Win32_System_DataExchange",

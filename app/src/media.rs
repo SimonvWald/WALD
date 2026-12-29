@@ -41,6 +41,14 @@ impl Tex {
 
 // ---------- Texto, cartel, cuenta regresiva y contador ----------
 
+/// Dibuja (o mide) un texto con Windows. Sin letras no hace nada: `DrawTextW` lee igual la memoria
+/// de un texto vacío y el programa entero se cierra.
+pub unsafe fn draw_text(dc: HDC, text: &mut [u16], rc: &mut windows::Win32::Foundation::RECT, flags: DRAW_TEXT_FORMAT) {
+    if !text.is_empty() {
+        DrawTextW(dc, text, rc, flags);
+    }
+}
+
 /// Lo que dice el texto ahora. `{}` en el texto se reemplaza por el número o el tiempo;
 /// si no está, se agrega al final.
 pub fn text_now(st: &TextStyle, elapsed: Duration) -> String {
@@ -74,6 +82,34 @@ fn widest(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect()
 }
 
+/// «Engorda» la máscara de las letras: cada píxel toma el valor más alto en un círculo de radio `r`.
+/// Va por filas enteras: mirar el círculo píxel por píxel frenaba la imagen varios segundos con letra grande.
+fn fatten(mask: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
+    let mut out = vec![0u8; mask.len()];
+    if w == 0 || h == 0 {
+        return out;
+    }
+    let raise = |to: &mut [u8], from: &[u8]| to.iter_mut().zip(from).for_each(|(a, b)| *a = (*a).max(*b));
+    // `wide`: lo más alto a `half` píxeles para cada costado. Se ensancha de a un píxel.
+    let (mut wide, mut half) = (mask.to_vec(), 0);
+    let mut row = vec![0u8; w];
+    for dy in (0..=r).rev() {
+        while (half + 1) * (half + 1) + dy * dy <= r * r {
+            for line in wide.chunks_exact_mut(w) {
+                row.copy_from_slice(line);
+                raise(&mut line[1..], &row[..w - 1]);
+                raise(&mut line[..w - 1], &row[1..]);
+            }
+            half += 1;
+        }
+        for y in 0..h.saturating_sub(dy) {
+            raise(&mut out[y * w..][..w], &wide[(y + dy) * w..][..w]);
+            raise(&mut out[(y + dy) * w..][..w], &wide[y * w..][..w]);
+        }
+    }
+    out
+}
+
 /// Dibuja el texto (y el cartel de fondo si tiene color) en BGRA con alfa directo.
 pub fn render_text(st: &TextStyle, text: &str, measure: &str) -> (Vec<u8>, u32, u32) {
     let size = st.size.clamp(8, 400) as i32;
@@ -93,7 +129,7 @@ pub fn render_text(st: &TextStyle, text: &str, measure: &str) -> (Vec<u8>, u32, 
             let m = if m.trim().is_empty() { " " } else { m };
             let mut mt: Vec<u16> = m.encode_utf16().collect();
             let mut rc = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 4000, bottom: 4000 };
-            DrawTextW(dc, &mut mt, &mut rc, flags | DT_CALCRECT);
+            draw_text(dc, &mut mt, &mut rc, flags | DT_CALCRECT);
             tw = tw.max((rc.right - rc.left).clamp(1, 3800));
             th = th.max((rc.bottom - rc.top).clamp(1, 3800));
         }
@@ -118,7 +154,7 @@ pub fn render_text(st: &TextStyle, text: &str, measure: &str) -> (Vec<u8>, u32, 
             SetTextColor(dc, windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
             let mut t: Vec<u16> = text.encode_utf16().collect();
             let mut rc = windows::Win32::Foundation::RECT { left: pad + outline, top: pad + outline, right: w - pad - outline, bottom: h - pad - outline };
-            DrawTextW(dc, &mut t, &mut rc, flags);
+            draw_text(dc, &mut t, &mut rc, flags);
             let src = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
             for (i, m) in mask.iter_mut().enumerate() {
                 *m = src[i * 4 + 1];
@@ -131,33 +167,7 @@ pub fn render_text(st: &TextStyle, text: &str, measure: &str) -> (Vec<u8>, u32, 
         let _ = DeleteDC(dc);
 
         // Contorno: el texto «engordado» unos píxeles, en negro.
-        let ring = if outline > 0 {
-            let r = outline;
-            let mut out = vec![0u8; mask.len()];
-            for y in 0..h {
-                for x in 0..w {
-                    let mut best = 0u8;
-                    'n: for dy in -r..=r {
-                        for dx in -r..=r {
-                            if dx * dx + dy * dy > r * r {
-                                continue;
-                            }
-                            let (nx, ny) = (x + dx, y + dy);
-                            if nx >= 0 && ny >= 0 && nx < w && ny < h {
-                                best = best.max(mask[(ny * w + nx) as usize]);
-                                if best == 255 {
-                                    break 'n;
-                                }
-                            }
-                        }
-                    }
-                    out[(y * w + x) as usize] = best;
-                }
-            }
-            Some(out)
-        } else {
-            None
-        };
+        let ring = (outline > 0).then(|| fatten(&mask, w as usize, h as usize, outline as usize));
 
         let [tr, tg, tb, ta] = st.color;
         let [br, bg, bb, ba] = st.bg;
@@ -210,16 +220,34 @@ pub struct TextSource {
     start: Instant,
     shown: Option<String>,
     tex: Option<Tex>,
+    /// El próximo texto, mientras se dibuja en otro hilo.
+    next: Option<std::sync::mpsc::Receiver<Drawn>>,
 }
+
+/// Un texto ya dibujado (BGRA) y su tamaño.
+type Drawn = (Vec<u8>, u32, u32);
 
 impl TextSource {
     pub fn new(style: TextStyle) -> Self {
-        Self { style, start: Instant::now(), shown: None, tex: None }
+        Self { style, start: Instant::now(), shown: None, tex: None, next: None }
     }
 }
 
 impl VideoSource for TextSource {
     fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        if let Some(rx) = &self.next {
+            let drawn = match rx.try_recv() {
+                Ok(d) => d,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
+                Err(_) => {
+                    self.next = None;
+                    return Ok(false);
+                }
+            };
+            self.next = None;
+            Tex::upload(&mut self.tex, gpu, &drawn.0, drawn.1, drawn.2)?;
+            return Ok(true);
+        }
         let text = text_now(&self.style, self.start.elapsed());
         if self.shown.as_deref() == Some(text.as_str()) {
             return Ok(false);
@@ -234,9 +262,19 @@ impl VideoSource for TextSource {
             }
             _ => String::new(),
         };
+        self.shown = Some(text.clone());
+        // Mientras hay algo a la vista (la cuenta regresiva), lo nuevo se dibuja aparte y la imagen no espera.
+        if self.tex.is_some() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let style = self.style.clone();
+            std::thread::Builder::new().name("texto".into()).spawn(move || {
+                let _ = tx.send(render_text(&style, &text, &measure));
+            })?;
+            self.next = Some(rx);
+            return Ok(false);
+        }
         let (px, w, h) = render_text(&self.style, &text, &measure);
         Tex::upload(&mut self.tex, gpu, &px, w, h)?;
-        self.shown = Some(text);
         Ok(true)
     }
 
@@ -681,6 +719,46 @@ impl VideoSource for VideoFileSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borde_de_las_letras() {
+        // Igual que mirar el círculo entero alrededor de cada píxel, también en los bordes y en imágenes finitas.
+        let mut seed = 7u32;
+        for (w, h, r) in [(1usize, 1usize, 3usize), (1, 9, 2), (9, 1, 4), (2, 2, 21), (37, 23, 1), (40, 31, 5), (23, 50, 21)] {
+            let mask: Vec<u8> = (0..w * h)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    if seed >> 16 & 7 == 0 { (seed >> 20) as u8 } else { 0 }
+                })
+                .collect();
+            let slow: Vec<u8> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = ((i % w) as i32, (i / w) as i32);
+                    let near = |j: &usize| {
+                        let (dx, dy) = ((j % w) as i32 - x, (j / w) as i32 - y);
+                        dx * dx + dy * dy <= (r * r) as i32
+                    };
+                    (0..w * h).filter(near).map(|j| mask[j]).max().unwrap()
+                })
+                .collect();
+            assert!(fatten(&mask, w, h, r) == slow, "{w}×{h} radio {r}");
+        }
+    }
+
+    #[test]
+    fn letra_enorme_sin_demora() {
+        for text in ["VOLVEMOS EN 5 MINUTOS", "UNO\nDOS\nTRES\nCUATRO", "", "i"] {
+            for size in [12, 72, 300, 400] {
+                let st = TextStyle { text: text.into(), size, bg: [18, 18, 26, 200], ..Default::default() };
+                let t = Instant::now();
+                let (px, w, h) = render_text(&st, text, "");
+                println!("letra de {size}, {w}×{h}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+                assert_eq!(px.len(), (w * h * 4) as usize);
+                #[cfg(not(debug_assertions))]
+                assert!(t.elapsed() < Duration::from_secs(3), "tardó {:?}", t.elapsed());
+            }
+        }
+    }
 
     #[test]
     fn textos_que_cambian() {

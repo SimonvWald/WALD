@@ -4,6 +4,7 @@ app/instalador/target/
 *.msi
 vivo.ini
 vivo.log
+vivo-fallas.log
 vivo-escenas.json
 destinos.txt
 privado.txt

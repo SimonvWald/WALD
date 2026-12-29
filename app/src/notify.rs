@@ -203,7 +203,7 @@ unsafe fn paint(dc: HDC, texts: Option<&Texts>) {
     SetTextColor(dc, rgb(14, 30, 20));
     let mut check: Vec<u16> = "✓".encode_utf16().collect();
     let mut r = RECT { left: 22, top: 19, right: 58, bottom: 55 };
-    DrawTextW(dc, &mut check, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    crate::media::draw_text(dc, &mut check, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, old);
     let _ = DeleteObject(f);
     if let Some(t) = texts {
@@ -212,7 +212,7 @@ unsafe fn paint(dc: HDC, texts: Option<&Texts>) {
         SetTextColor(dc, rgb(245, 246, 250));
         let mut s = t.title.clone();
         let mut r = RECT { left: 72, top: 12, right: W - 14, bottom: 40 };
-        DrawTextW(dc, &mut s, &mut r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+        crate::media::draw_text(dc, &mut s, &mut r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(dc, old);
         let _ = DeleteObject(f);
         let f = font(15, 400);
@@ -220,7 +220,7 @@ unsafe fn paint(dc: HDC, texts: Option<&Texts>) {
         SetTextColor(dc, rgb(160, 166, 182));
         let mut s = t.detail.clone();
         let mut r = RECT { left: 72, top: 40, right: W - 14, bottom: 62 };
-        DrawTextW(dc, &mut s, &mut r, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);
+        crate::media::draw_text(dc, &mut s, &mut r, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);
         SelectObject(dc, old);
         let _ = DeleteObject(f);
     }

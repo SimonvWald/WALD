@@ -19,6 +19,7 @@ mod audio;
 mod capture;
 mod clock;
 mod config;
+mod crash;
 mod encoder;
 mod engine;
 mod chat;
@@ -248,6 +249,7 @@ fn main() {
     logger.init();
     if gui_mode {
         log::info!("WALD abierto ({})", chrono_local());
+        crash::watch();
     }
 
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help" | "--ayuda")) {
