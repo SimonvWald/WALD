@@ -136,6 +136,17 @@ unsafe fn codec_set(codec: &ICodecAPI, api: &GUID, value: VARIANT) {
     }
 }
 
+/// La mejor calidad con la que la placa va holgada, empezando por la elegida. `speed` prueba una y da sus fps.
+fn pick_quality(wanted: u32, fps: u32, mut speed: impl FnMut(u32) -> Result<f32>) -> Result<u32> {
+    let mut q = wanted;
+    loop {
+        if speed(q)? >= fps as f32 * ROOM || q == 0 {
+            return Ok(q);
+        }
+        q = if q > 50 { 50 } else { 0 };
+    }
+}
+
 impl VideoEncoder {
     /// `quality`: 0 = más rápido, 100 = mejor calidad (CODECAPI_AVEncCommonQualityVsSpeed).
     ///
@@ -256,29 +267,38 @@ impl VideoEncoder {
     /// recién abierto, sin rastros de la prueba.
     #[allow(clippy::too_many_arguments)]
     fn open(gpu: &Gpu, activate: &IMFActivate, name: &str, width: u32, height: u32, fps: u32, bitrate_kbps: u32, quality: u32) -> Result<Self> {
-        let start = || Self::start(gpu, activate, name, width, height, fps, bitrate_kbps, quality);
+        let start = |q| Self::start(gpu, activate, name, width, height, fps, bitrate_kbps, q);
         // Para probar cómo responde WALD si la placa se frena en el medio.
         if std::env::var_os("WALD_SIN_COMPROBAR").is_some() {
-            return start();
+            return start(quality);
         }
         let at = Instant::now();
-        start()?.probe(gpu, width, height)?;
-        unsafe { activate.ShutdownObject().context("el encoder no se pudo cerrar después de la prueba")? };
-        let e = start()?;
+        let best = pick_quality(quality, fps, |q| {
+            let speed = start(q)?.probe(gpu, width, height)?;
+            unsafe { activate.ShutdownObject().context("el encoder no se pudo cerrar después de la prueba")? };
+            log::debug!("{name}: {speed:.0} fps con calidad {q}");
+            Ok(speed)
+        })?;
+        if best != quality {
+            log::info!("{name}: la placa no llega con calidad {quality} a {width}x{height} {fps} fps, se usa {best}");
+        }
+        let e = start(best)?;
         log::debug!("{name}: probado en {} ms", at.elapsed().as_millis());
         Ok(e)
     }
 
-    /// Comprime cuadros negros hasta que sale el primero. Los tira.
-    fn probe(mut self, gpu: &Gpu, width: u32, height: u32) -> Result<()> {
+    /// Comprime unos cuadros negros y los tira. Devuelve cuántos por segundo puede la placa.
+    fn probe(mut self, gpu: &Gpu, width: u32, height: u32) -> Result<f32> {
         self.primary = false;
-        let Mode::Hard { events, .. } = &self.mode else { return Ok(()) };
+        let Mode::Hard { events, .. } = &self.mode else { return Ok(f32::MAX) };
         let nv12 = windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
         let tex = gfx::texture(&gpu.device, width, height, nv12, D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER, None)
             .or_else(|_| gfx::texture(&gpu.device, width, height, nv12, D3D11_BIND_RENDER_TARGET, None))?;
         let (hub, mut params) = (Hub::new(), None);
-        let (at, mut ts) = (Instant::now(), 0);
-        while params.is_none() {
+        let (mut at, mut ts) = (Instant::now(), 0);
+        // El primero tarda por el arranque: se mide desde que sale.
+        let (mut first, mut outs) = (None::<Instant>, 0);
+        loop {
             match unsafe { events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
                 Ok(ev) => {
                     let kind = unsafe { ev.GetType()? };
@@ -287,18 +307,27 @@ impl VideoEncoder {
                         ts += self.interval;
                     } else if kind == METransformHaveOutput.0 as u32 {
                         self.output(&mut params, &hub)?;
+                        at = Instant::now();
+                        let Some(first) = first else {
+                            first = params.is_some().then_some(at);
+                            continue;
+                        };
+                        outs += 1;
+                        let took = at.duration_since(first).as_secs_f32();
+                        if outs >= 24 || (outs >= 6 && took > 0.3) {
+                            return Ok(outs as f32 / took.max(0.001));
+                        }
                     }
                 }
                 Err(e) if e.code() == MF_E_NO_EVENTS_AVAILABLE => {
                     if at.elapsed() > PROBE_WAIT {
                         return Err(Stuck.into());
                     }
-                    std::thread::sleep(Duration::from_millis(2));
+                    std::thread::sleep(Duration::from_micros(300));
                 }
                 Err(e) => return Err(e).context("el encoder falló al probarlo"),
             }
         }
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -546,6 +575,9 @@ impl std::error::Error for Stuck {}
 const PROBE_WAIT: Duration = Duration::from_secs(3);
 /// Segundos seguidos sin que salga nada, habiendo cuadros para comprimir.
 const STALL_SECS: u32 = 6;
+/// La placa tiene que poder con algo más de lo que se le pide. Una RX 580 en calidad alta da unos 45 fps
+/// a 1080p: grababa a 38 en vez de 60. En la equilibrada da unos 72 y alcanza también para el clip vertical.
+const ROOM: f32 = 1.15;
 
 /// Cierra el encoder si deja de entregar video. Sin esto, el hilo que lo atiende quedaría
 /// esperando para siempre, y WALD no se podría cerrar.
@@ -646,6 +678,20 @@ mod tests {
 
     /// Cuántos encoders seguidos tienen que fallar al abrirse.
     pub static FAIL: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn baja_la_calidad_si_la_placa_no_llega() {
+        // Cuadros por segundo que puede cada calidad en una placa vieja y en una nueva.
+        let old = |q: u32| Ok(if q > 50 { 45.0 } else { 72.0 });
+        assert_eq!(pick_quality(100, 60, old).unwrap(), 50);
+        assert_eq!(pick_quality(100, 60, |_| Ok(48.0)).unwrap(), 0);
+        assert_eq!(pick_quality(100, 30, old).unwrap(), 100);
+        assert_eq!(pick_quality(100, 60, |_| Ok(400.0)).unwrap(), 100);
+        assert_eq!(pick_quality(50, 60, old).unwrap(), 50);
+        // La más rápida también se prueba, pero se usa igual.
+        assert_eq!(pick_quality(0, 60, |_| Ok(10.0)).unwrap(), 0);
+        assert!(pick_quality(0, 60, |_| Err(Stuck.into())).is_err());
+    }
 
     /// Necesita una placa con encoder: `cargo test --release encoder_que_falla -- --ignored --nocapture`
     #[test]

@@ -427,12 +427,12 @@ impl Vivo {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let rw = 40.0;
-                let b = egui::Button::new(RichText::new(tf!("💾  Guardar clip ({} s)", secs)).size(14.0).color(if on { Color32::from_rgb(14, 16, 30) } else { t.text }))
+                let b = egui::Button::new(RichText::new(tf!("💾  Guardar clip ({})", super::glass::dur(secs))).size(14.0).color(if on { Color32::from_rgb(14, 16, 30) } else { t.text }))
                     .fill(if on { Color32::from_rgb(120, 220, 160) } else { t.widget })
                     .corner_radius(rr(10.0))
                     .min_size(Vec2::new(w - rw - 6.0, 36.0));
                 let key = self.settings.hotkeys.iter().find(|h| h.0 == "guardar_repeticion").map(|h| h.1.clone()).unwrap_or_default();
-                let tip = tf!("Guarda los {} s anteriores como MP4 en la carpeta «grabaciones»{}{}\nClic derecho: abrir la carpeta de clips", secs, if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". La repetición está apagada: el primer clic la prende") });
+                let tip = tf!("Guarda lo que acaba de pasar ({}) como MP4 en la carpeta «grabaciones»{}{}\nClic derecho: carpeta y duración de los clips", super::glass::dur(secs), if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". La repetición está apagada: el primer clic la prende") });
                 let r = ui.add(b).on_hover_text(tip);
                 if r.clicked() {
                     self.save_clip();
@@ -442,6 +442,7 @@ impl Vivo {
                         self.open_recordings();
                         ui.close_menu();
                     }
+                    self.clip_length_menu(ui);
                 });
                 let b = egui::Button::new(RichText::new("⟲").size(16.0).color(if on { t.accent } else { t.weak })).selected(on).corner_radius(rr(10.0)).min_size(Vec2::new(rw, 36.0));
                 if ui.add(b).on_hover_text(if on { tr("Repetición prendida: guarda los últimos segundos en memoria. Clic para apagarla") } else { tr("Repetición apagada. Clic para prenderla") }).clicked() {
@@ -452,7 +453,10 @@ impl Vivo {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let rw = 40.0;
-                self.vcam_button(ui, Vec2::new(w - rw - 6.0, 36.0), true);
+                // Para que la vean otros programas hay que anotarla en Windows, y la Store no deja.
+                if !crate::tienda::is_store() {
+                    self.vcam_button(ui, Vec2::new(w - rw - 6.0, 36.0), true);
+                }
                 let ms = self.settings.transition_ms;
                 let label = if ms == 0 { tr("⇄   Corte directo   ⏷").to_string() } else { tf!("⇄   Fundido · {} ms   ⏷", ms) };
                 let tip = format!("{}: {}", tr("Transición al cambiar de escena"), label.trim_matches(['⇄', '⏷', ' ']));
@@ -507,7 +511,7 @@ impl Vivo {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
-                let dir = config::app_dir().join("grabaciones");
+                let dir = config::rec_dir();
                 if ui.add(egui::Button::new(RichText::new(tr("📂 Clips")).size(12.0).color(t.weak)).frame(false)).on_hover_text(tf!("Clips y grabaciones: {}", dir.display())).clicked() {
                     self.open_recordings();
                 }

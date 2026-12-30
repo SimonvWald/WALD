@@ -132,22 +132,22 @@ impl Quad {
         }
     }
 
-    /// Dibuja la parte `uv` (u0, v0, u1, v1) de `src` en el rectángulo (en píxeles) de un target de
-    /// `target_w`×`target_h`, con opción de ignorar su alfa.
+    /// Dibuja la parte `uv` (u0, v0, u1, v1) de `src` en el rectángulo `rect`, medido en `base`
+    /// (ancho, alto), sobre un target de `size` píxeles, con opción de ignorar su alfa.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_ex(
         &self,
         ctx: &ID3D11DeviceContext,
         rtv: &ID3D11RenderTargetView,
-        target_w: u32,
-        target_h: u32,
+        base: (u32, u32),
+        size: (u32, u32),
         src: &ID3D11ShaderResourceView,
         rect: [f32; 4],
         uv: [f32; 4],
         alpha_blend: bool,
         opaque: bool,
     ) {
-        self.draw_alpha(ctx, rtv, target_w, target_h, src, rect, uv, alpha_blend, opaque, 1.0)
+        self.draw_alpha(ctx, rtv, base, size, src, rect, uv, alpha_blend, opaque, 1.0)
     }
 
     /// Igual que `draw_ex`, con opacidad global (para las transiciones).
@@ -155,8 +155,8 @@ impl Quad {
         &self,
         ctx: &ID3D11DeviceContext,
         rtv: &ID3D11RenderTargetView,
-        target_w: u32,
-        target_h: u32,
+        base: (u32, u32),
+        size: (u32, u32),
         src: &ID3D11ShaderResourceView,
         rect: [f32; 4],
         uv: [f32; 4],
@@ -165,7 +165,7 @@ impl Quad {
         alpha: f32,
     ) {
         let alpha_blend = alpha_blend || alpha < 1.0;
-        let (w, h) = (target_w as f32, target_h as f32);
+        let (w, h) = (base.0 as f32, base.1 as f32);
         let look = self.look.get();
         let l = look.unwrap_or(Look { brightness: 0.0, contrast: 1.0, saturation: 1.0, warmth: 0.0, gamma: 1.0 });
         let key = self.key.get();
@@ -214,8 +214,8 @@ impl Quad {
             ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
-                Width: w,
-                Height: h,
+                Width: size.0 as f32,
+                Height: size.1 as f32,
                 MinDepth: 0.0,
                 MaxDepth: 1.0,
             }]));
@@ -326,7 +326,7 @@ mod tests {
                 let src = texture(&dev, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, Some((&[bgr[0], bgr[1], bgr[2], 255], 4))).unwrap();
                 let dst = texture(&dev, 4, 4, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET, None).unwrap();
                 quad.look.set(look.shader());
-                quad.draw_ex(&ctx, &rtv(&dev, &dst).unwrap(), 4, 4, &srv(&dev, &src).unwrap(), [0.0, 0.0, 4.0, 4.0], [0.0, 0.0, 1.0, 1.0], false, true);
+                quad.draw_ex(&ctx, &rtv(&dev, &dst).unwrap(), (4, 4), (4, 4), &srv(&dev, &src).unwrap(), [0.0, 0.0, 4.0, 4.0], [0.0, 0.0, 1.0, 1.0], false, true);
                 let mut d = D3D11_TEXTURE2D_DESC::default();
                 dst.GetDesc(&mut d);
                 (d.Usage, d.BindFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
@@ -375,7 +375,7 @@ mod tests {
                 let rt = rtv(&dev, &dst).unwrap();
                 ctx.ClearRenderTargetView(&rt, &[100.0 / 255.0, 0.0, 200.0 / 255.0, 1.0]);
                 quad.key.set(c.map(|c| c.shader()));
-                quad.draw_ex(&ctx, &rt, 4, 4, &srv(&dev, &src).unwrap(), [0.0, 0.0, 4.0, 4.0], [0.0, 0.0, 1.0, 1.0], c.is_some(), true);
+                quad.draw_ex(&ctx, &rt, (4, 4), (4, 4), &srv(&dev, &src).unwrap(), [0.0, 0.0, 4.0, 4.0], [0.0, 0.0, 1.0, 1.0], c.is_some(), true);
                 let mut d = D3D11_TEXTURE2D_DESC::default();
                 dst.GetDesc(&mut d);
                 (d.Usage, d.BindFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);

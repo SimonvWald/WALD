@@ -787,7 +787,7 @@ impl Vivo {
     }
 
     fn open_recordings(&mut self) {
-        let dir = config::app_dir().join("grabaciones");
+        let dir = config::rec_dir();
         let _ = std::fs::create_dir_all(&dir);
         let w: Vec<u16> = dir.to_string_lossy().encode_utf16().chain(Some(0)).collect();
         unsafe {
@@ -2603,7 +2603,9 @@ impl Vivo {
         if ui.add(b).clicked() {
             self.toggle_record();
         }
-        self.vcam_button(ui, Vec2::new(w, 28.0), true);
+        if !crate::tienda::is_store() {
+            self.vcam_button(ui, Vec2::new(w, 28.0), true);
+        }
         if ui.add(egui::Button::new(tr("Ajustes")).min_size(Vec2::new(w, 28.0))).clicked() {
             self.open_settings(0);
         }
@@ -3545,6 +3547,20 @@ impl Vivo {
                                 ui.label(RichText::new(tr("o escribí la tuya")).size(12.0).color(t.weak));
                             });
                             ui.end_row();
+                            ui.label(tr("Tamaño del lienzo"));
+                            ui.horizontal(|ui| {
+                                for (h, n) in [(1080, "1080p"), (720, "720p")] {
+                                    if ui.selectable_label(s.canvas_h == h, n).on_hover_text(tr("WALD arma la imagen a este tamaño antes de mandarla. En 720p la placa de video trabaja menos. Tus escenas quedan igual.")).clicked() {
+                                        s.canvas_h = h;
+                                    }
+                                }
+                                if s.canvas_h < s.height {
+                                    ui.colored_label(Color32::from_rgb(240, 180, 60), tr("La salida es más grande: se va a ver borrosa"));
+                                } else if s.canvas_h > 720 && s.height <= 720 {
+                                    ui.label(RichText::new(tr("con salida 720p conviene 720p")).size(12.0).color(t.weak));
+                                }
+                            });
+                            ui.end_row();
                             ui.label(tr("Cuadros por segundo"));
                             ui.horizontal(|ui| {
                                 ui.add(egui::Slider::new(&mut s.fps, config::MIN_FPS..=config::MAX_FPS).suffix(" fps"));
@@ -3582,7 +3598,7 @@ impl Vivo {
                         if (ratio - 16.0 / 9.0).abs() > 0.03 {
                             ui.colored_label(Color32::from_rgb(240, 180, 60), tr("Esta medida no es 16:9: la imagen se va a ver estirada. Kick, Twitch y YouTube usan 16:9."));
                         }
-                        ui.label(RichText::new(tr("Con una PC más justa, 720p o 30 fps alivian mucho. WALD arma la imagen en 1920x1080, así que más grande no suma calidad. Kick y Twitch recomiendan 1080p30 a 6000 kbps o 720p60 a 4500 kbps.")).size(12.0).color(t.weak));
+                        ui.label(RichText::new(tr("Con una PC más justa, 720p o 30 fps alivian mucho. Si tu salida es 720p, poné también el lienzo en 720p. Kick y Twitch recomiendan 1080p30 a 6000 kbps o 720p60 a 4500 kbps.")).size(12.0).color(t.weak));
                     }
                     2 => {
                         ui.label(RichText::new(tr("Se aplica al toque y se guarda solo.")).size(12.0).color(t.weak));
@@ -3980,6 +3996,7 @@ impl Vivo {
         host.frame_ms = if focused { 33 } else { 250 };
         video.watching.store(!host.hidden, std::sync::atomic::Ordering::Relaxed);
         video.idle_fps.store(if host.hidden { 5 } else if focused || busy { 30 } else { 10 }, std::sync::atomic::Ordering::Relaxed);
+        video.side.store(self.settings.canvas_h, std::sync::atomic::Ordering::Relaxed);
         self.preview_saving = !focused && !busy;
         self.engine.audio.listening.store(focused, std::sync::atomic::Ordering::Relaxed);
         // Si comprime el procesador (la repetición prendida), el modo eficiencia dejaría los clips a los saltos.
@@ -4087,7 +4104,7 @@ pub fn run(go_live: bool) -> Result<()> {
         col.save();
     }
     // Una actualización con el instalador borra la cámara virtual: a quien la usa se le vuelve a poner.
-    if settings.vcam_used {
+    if settings.vcam_used && !crate::tienda::is_store() {
         std::thread::spawn(|| {
             if let Err(e) = crate::camara::install() {
                 log::warn!("cámara virtual: {e:#}");
@@ -4095,7 +4112,7 @@ pub fn run(go_live: bool) -> Result<()> {
         });
     }
     let mut engine = Engine::new(&settings, &col)?;
-    crate::mp4::clean_parts(&config::app_dir().join("grabaciones"));
+    crate::mp4::clean_parts(&config::rec_dir());
     if settings.replay_auto {
         if let Err(e) = engine.start_replay(&settings) {
             log::warn!("repetición: {e:#}");

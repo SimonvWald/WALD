@@ -126,6 +126,18 @@ pub(super) struct GlassState {
     pub alert_item: Option<u64>,
 }
 
+/// Duraciones de clip que se ofrecen, en segundos.
+const CLIP_SECS: [u32; 4] = [30, 60, 120, 180];
+
+/// «30 s», «1 min» o «1:30 min».
+pub(super) fn dur(secs: u32) -> String {
+    match (secs / 60, secs % 60) {
+        (0, s) => tf!("{} s", s),
+        (m, 0) => tf!("{} min", m),
+        (m, s) => tf!("{} min", format!("{m}:{s:02}")),
+    }
+}
+
 impl Vivo {
     /// Tarjeta de vidrio de tamaño fijo con título.
     fn card(&mut self, ui: &mut Ui, title: &str, size: Vec2, f: impl FnOnce(&mut Self, &mut Ui)) {
@@ -254,10 +266,27 @@ impl Vivo {
         } else {
             match self.engine.start_replay(&self.settings) {
                 Ok(()) if self.engine.is_soft() => self.info(tr(SOFT_NOTE)),
-                Ok(()) => self.info(tf!("Repetición prendida: guarda los últimos {} s", self.settings.replay_secs)),
+                Ok(()) => self.info(tf!("Repetición prendida: guarda lo último ({})", dur(self.settings.replay_secs))),
                 Err(e) => self.fail(tf!("No se pudo prender la repetición: {}", format!("{:#}", e))),
             }
         }
+    }
+
+    /// Para el clic derecho del botón de los clips: cuánto guarda cada uno.
+    pub(super) fn clip_length_menu(&mut self, ui: &mut egui::Ui) {
+        // Sin submenú: el botón está contra el borde de la ventana y quedaba tapado.
+        ui.separator();
+        ui.weak(tr("Duración de los clips"));
+        ui.horizontal(|ui| {
+            for s in CLIP_SECS {
+                if ui.selectable_label(self.settings.replay_secs == s, dur(s)).clicked() {
+                    self.settings.replay_secs = s;
+                    self.engine.set_replay_secs(s);
+                    let _ = self.settings.save();
+                    ui.close_menu();
+                }
+            }
+        });
     }
 
     pub(super) fn save_clip(&mut self) {
@@ -1085,8 +1114,8 @@ impl Vivo {
         // Siempre a la vista: guarda los últimos N segundos (si la repetición estaba
         // apagada, la prende y desde ese momento empieza a juntar).
         let secs = self.settings.replay_secs;
-        let tip = tf!("Guarda los {} s anteriores como MP4 en la carpeta «grabaciones»{}{}", secs, if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". Ahora la repetición está apagada: el primer clic la prende") });
-        let b = egui::Button::new(RichText::new(tf!("💾 Guardar {} s", secs)).strong().color(if on { Color32::from_rgb(14, 16, 30) } else { t.text }))
+        let tip = tf!("Guarda lo que acaba de pasar ({}) como MP4 en la carpeta «grabaciones»{}{}", dur(secs), if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". Ahora la repetición está apagada: el primer clic la prende") });
+        let b = egui::Button::new(RichText::new(tf!("💾 Guardar {}", dur(secs))).strong().color(if on { Color32::from_rgb(14, 16, 30) } else { t.text }))
             .fill(if on { Color32::from_rgb(120, 220, 160) } else { t.widget })
             .corner_radius(rr(14.0))
             .min_size(Vec2::new(0.0, 32.0));
@@ -1099,16 +1128,19 @@ impl Vivo {
                 self.open_recordings();
                 ui.close_menu();
             }
+            self.clip_length_menu(ui);
         });
         let b = egui::Button::new(RichText::new(if on { tr("⟲ Repetición: sí") } else { tr("⟲ Repetición: no") }).color(if on { t.accent } else { t.weak }))
             .fill(if on { t.accent.gamma_multiply(0.18) } else { t.widget })
             .corner_radius(rr(14.0))
             .min_size(Vec2::new(0.0, 32.0));
-        if ui.add(b).on_hover_text(tf!("Guardar los últimos {} s cuando quieras", self.settings.replay_secs)).clicked() {
+        if ui.add(b).on_hover_text(tf!("Guardar lo último ({}) cuando quieras", dur(self.settings.replay_secs))).clicked() {
             self.toggle_replay();
         }
         let full = ui.available_width() > 420.0;
-        self.vcam_button(ui, Vec2::new(0.0, 32.0), full);
+        if !crate::tienda::is_store() {
+            self.vcam_button(ui, Vec2::new(0.0, 32.0), full);
+        }
         let busy = self.glass.optim_all.is_some();
         // Si no entra al lado de los destinos, queda solo el rayo.
         let full = ui.available_width() > 150.0;
@@ -1392,9 +1424,23 @@ impl Vivo {
                 save = true;
             }
             ui.end_row();
-            ui.label(tr("Repetición"));
-            ui.add_enabled_ui(!self.engine.is_replay_on(), |ui| {
-                save |= ui.add(egui::Slider::new(&mut self.settings.replay_secs, 10..=120).suffix(" s").step_by(5.0)).changed();
+            ui.label(tr("Duración de los clips"));
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let mut secs = self.settings.replay_secs;
+                    for s in CLIP_SECS {
+                        ui.selectable_value(&mut secs, s, dur(s));
+                    }
+                    ui.add(egui::DragValue::new(&mut secs).range(10..=crate::config::MAX_REPLAY).suffix(" s").speed(1)).on_hover_text(tr("O poné la tuya: de 10 segundos a 3 minutos"));
+                    if secs != self.settings.replay_secs {
+                        self.settings.replay_secs = secs;
+                        self.engine.set_replay_secs(secs);
+                        save = true;
+                    }
+                });
+                let s = &self.settings;
+                let kbps = s.kbps + 160 + if s.clip_vertical { crate::engine::clip_kbps(s.fps) + 160 } else { 0 };
+                ui.label(RichText::new(tf!("Con la repetición prendida usa hasta {} MB de memoria", kbps as u64 * s.replay_secs as u64 / 8000)).size(12.0).color(t.weak));
             });
             ui.end_row();
             ui.label("");

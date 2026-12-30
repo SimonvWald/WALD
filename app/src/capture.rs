@@ -196,6 +196,8 @@ pub struct Shared {
     pub cursor: AtomicBool,
     /// Ritmo de la vista previa cuando no se está transmitiendo.
     pub idle_fps: AtomicU32,
+    /// Lado corto del lienzo: 1080 o 720 (más liviano).
+    pub side: AtomicU32,
     /// El lienzo, para la vista previa de la interfaz (lo lee directo, sin copia: los dos dibujan
     /// bajo el mismo candado).
     pub preview: Mutex<Option<ID3D11ShaderResourceView>>,
@@ -228,6 +230,7 @@ impl Shared {
             scene: Mutex::new(Arc::new(scene)),
             cursor: AtomicBool::new(true),
             idle_fps: AtomicU32::new(30),
+            side: AtomicU32::new(BASE_H),
             preview: Mutex::new(None),
             watching: AtomicBool::new(true),
             drawn: AtomicU64::new(0),
@@ -412,8 +415,10 @@ impl Plan {
 /// Un lienzo (horizontal o vertical) y su conversión a NV12.
 struct Canvas {
     vertical: bool,
+    /// Tamaño de la imagen. Las posiciones de la escena van siempre en 1920x1080 (o 1080x1920).
     w: u32,
     h: u32,
+    base: (u32, u32),
     tex: ID3D11Texture2D,
     rtv: ID3D11RenderTargetView,
     /// Último cuadro de la escena anterior, para la transición. Existe solo mientras dura el
@@ -425,13 +430,15 @@ struct Canvas {
 }
 
 impl Canvas {
-    fn new(gpu: &Gpu, vertical: bool) -> Result<(Self, ID3D11ShaderResourceView)> {
-        let (w, h) = if vertical { (VBASE_W, VBASE_H) } else { (BASE_W, BASE_H) };
+    /// `side`: el lado corto de la imagen, 1080 o 720 (más liviano).
+    fn new(gpu: &Gpu, vertical: bool, side: u32) -> Result<(Self, ID3D11ShaderResourceView)> {
+        let base = if vertical { (VBASE_W, VBASE_H) } else { (BASE_W, BASE_H) };
+        let (w, h) = (base.0 * side / BASE_H, base.1 * side / BASE_H);
         let bind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
         let tex = gfx::texture(&gpu.device, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, bind, None)?;
         let rtv = gfx::rtv(&gpu.device, &tex)?;
         let srv = gfx::srv(&gpu.device, &tex)?;
-        Ok((Self { vertical, w, h, tex, rtv, from: None, scaler: None, cscaler: None }, srv))
+        Ok((Self { vertical, w, h, base, tex, rtv, from: None, scaler: None, cscaler: None }, srv))
     }
 
     fn draw(&self, gpu: &Gpu, quad: &Quad, plan: &Plan, open: &HashMap<String, Open>, fade: Option<f32>) {
@@ -452,22 +459,22 @@ impl Canvas {
             quad.look.set(if matches!(item.source, Source::Camera { .. }) { item.look.shader() } else { None });
             let key = if item.source.has_key() { item.look.chroma.map(|c| c.shader()) } else { None };
             quad.key.set(key);
-            quad.draw_ex(&gpu.context, &self.rtv, self.w, self.h, srv, [x, y, x + iw, y + ih], uv, !opaque || key.is_some(), opaque);
+            quad.draw_ex(&gpu.context, &self.rtv, self.base, (self.w, self.h), srv, [x, y, x + iw, y + ih], uv, !opaque || key.is_some(), opaque);
             quad.look.set(None);
             quad.key.set(None);
             // El puntero del mouse, encima de su pantalla y con la misma posición, escala y recorte.
             if let Some((srv, r)) = o.src.overlay() {
                 if let Some((rect, cuv)) = overlay_rect(r, [w, h], uv, [x, y, iw, ih]) {
                     quad.premul.set(true);
-                    quad.draw_ex(&gpu.context, &self.rtv, self.w, self.h, srv, rect, cuv, true, false);
+                    quad.draw_ex(&gpu.context, &self.rtv, self.base, (self.w, self.h), srv, rect, cuv, true, false);
                 }
             }
         }
         quad.premul.set(false);
         // Transición: la escena anterior se desvanece encima de la nueva.
         if let (Some(a), Some((_, from_srv))) = (fade, &self.from) {
-            let full = [0.0, 0.0, self.w as f32, self.h as f32];
-            quad.draw_alpha(&gpu.context, &self.rtv, self.w, self.h, from_srv, full, [0.0, 0.0, 1.0, 1.0], true, true, a);
+            let full = [0.0, 0.0, self.base.0 as f32, self.base.1 as f32];
+            quad.draw_alpha(&gpu.context, &self.rtv, self.base, (self.w, self.h), from_srv, full, [0.0, 0.0, 1.0, 1.0], true, true, a);
         }
     }
 
@@ -626,7 +633,8 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
     let quad = Quad::new(&gpu.device)?;
-    let (mut main, psrv) = Canvas::new(gpu, false)?;
+    let mut side = shared.side.load(Ordering::Relaxed);
+    let (mut main, psrv) = Canvas::new(gpu, false, side)?;
     *shared.preview.lock().unwrap() = Some(psrv);
     let mut vert: Option<Canvas> = None;
     let mut open: HashMap<String, Open> = HashMap::new();
@@ -662,10 +670,20 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
         }
         let cursor = shared.cursor.load(Ordering::Relaxed);
 
+        // Cambió el tamaño del lienzo: se arma de nuevo con la misma escena.
+        let want_side = shared.side.load(Ordering::Relaxed);
+        if want_side != side {
+            let (c, srv) = Canvas::new(gpu, false, want_side)?;
+            *shared.preview.lock().unwrap() = Some(srv);
+            *shared.vpreview.lock().unwrap() = None;
+            (main, vert, cam_out, side) = (c, None, None, want_side);
+            (last_scene, fade_start, dirty) = (None, None, true);
+        }
+
         // El lienzo vertical existe solo mientras se usa (vista previa o un destino vertical).
         let want_vert = shared.vertical.load(Ordering::Relaxed) || shared.vsink.lock().unwrap().is_some();
         if want_vert && vert.is_none() {
-            let (c, srv) = Canvas::new(gpu, true)?;
+            let (c, srv) = Canvas::new(gpu, true, side)?;
             *shared.vpreview.lock().unwrap() = Some(srv);
             vert = Some(c);
             dirty = true;
@@ -828,7 +846,7 @@ mod tests {
     fn imagen_de_camara_en_la_escena() {
         use crate::scene::{CamLook, Item};
         let gpu = Gpu::new(0).unwrap();
-        let (canvas, _) = Canvas::new(&gpu, false).unwrap();
+        let (canvas, _) = Canvas::new(&gpu, false, BASE_H).unwrap();
         let quad = Quad::new(&gpu.device).unwrap();
         let half = |x: f32, source: Source| Item { id: 1, name: String::new(), source, visible: true, locked: false, folder: None, rect: [x, 0.0, 960.0, 1080.0], crop: [0.0; 4], vrect: None, look: CamLook { brightness: 50, saturation: -100, ..Default::default() } };
         let color = Source::Color { rgba: [150, 100, 60, 255] };
@@ -855,6 +873,51 @@ mod tests {
         println!("cámara {c:?}, al lado {o:?}");
         assert_eq!(o, [60, 100, 150]);
         assert!(c[0].abs_diff(c[2]) <= 1 && c[1] > 130, "{c:?}");
+    }
+
+    /// En 720p la escena tiene que quedar igual que en 1080p, más chica: mismas posiciones.
+    #[test]
+    #[ignore]
+    fn lienzo_chico_misma_escena() {
+        use crate::scene::Item;
+        let gpu = Gpu::new(0).unwrap();
+        let quad = Quad::new(&gpu.device).unwrap();
+        let color = |r: u8| Source::Color { rgba: [r, 100, 60, 255] };
+        let item = |s: &Source, rect: [f32; 4]| Item { id: 1, name: String::new(), source: s.clone(), visible: true, locked: false, folder: None, rect, crop: [0.0; 4], vrect: None, look: Default::default() };
+        let (a, b) = (color(200), color(20));
+        let mut scene = Scene::new("s");
+        scene.items = vec![item(&a, [1400.0, 770.0, 480.0, 270.0]), item(&b, [0.0, 0.0, 1920.0, 1080.0])];
+        let open: HashMap<String, Open> = [&a, &b].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, s).unwrap(), last_used: 0, size: None, warned: false })).collect();
+        let plan = Plan::new(Arc::new(scene));
+        for (vertical, side) in [(false, 1080), (false, 720), (true, 720)] {
+            let (c, _) = Canvas::new(&gpu, vertical, side).unwrap();
+            assert_eq!(c.w.min(c.h), side);
+            c.draw(&gpu, &quad, &plan, &open, None);
+            let red = |x: f32, y: f32| unsafe {
+                let mut d = D3D11_TEXTURE2D_DESC::default();
+                c.tex.GetDesc(&mut d);
+                (d.Usage, d.BindFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+                let mut st = None;
+                gpu.device.CreateTexture2D(&d, None, Some(&mut st)).unwrap();
+                let st = st.unwrap();
+                gpu.context.CopyResource(&st, &c.tex);
+                let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+                gpu.context.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+                let k = side as f32 / 1080.0;
+                let p = *(m.pData as *const u8).add(m.RowPitch as usize * (y * k) as usize + (x * k) as usize * 4 + 2);
+                gpu.context.Unmap(&st, 0);
+                p
+            };
+            if !vertical {
+                // Adentro y afuera de las cuatro puntas de la cámara.
+                for (x, y) in [(1406.0, 776.0), (1874.0, 1034.0)] {
+                    assert_eq!(red(x, y), 200, "{side} {x} {y}");
+                }
+                for (x, y) in [(1394.0, 900.0), (1886.0, 900.0), (1600.0, 764.0), (1600.0, 1046.0)] {
+                    assert_eq!(red(x, y), 20, "{side} {x} {y}");
+                }
+            }
+        }
     }
 
     /// El puntero tiene que caer en el mismo punto que cuando se dibujaba sobre la captura.

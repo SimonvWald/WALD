@@ -171,7 +171,7 @@ fn stamp() -> String {
 }
 
 fn recording_path(prefix: &str, ext: &str) -> Result<String> {
-    let dir = config::app_dir().join("grabaciones");
+    let dir = config::rec_dir();
     std::fs::create_dir_all(&dir).context("no se pudo crear la carpeta de grabaciones")?;
     Ok(dir.join(format!("{prefix}-{}.{ext}", stamp())).to_string_lossy().into_owned())
 }
@@ -191,7 +191,7 @@ enum Lane {
 pub const CLIP_W: u32 = 720;
 pub const CLIP_H: u32 = 1280;
 
-fn clip_kbps(fps: u32) -> u32 {
+pub fn clip_kbps(fps: u32) -> u32 {
     config::suggested_kbps(CLIP_W, CLIP_H, fps) * 5 / 4
 }
 
@@ -308,7 +308,8 @@ impl Engine {
         let (ready_tx, ready_rx) = crossbeam_channel::bounded(1);
         let enc_thread = {
             let (gpu, hub) = (self.gpu.clone(), hub.clone());
-            let (fps, q) = (s.fps, s.quality);
+            // El clip vertical es de regalo: no le saca lugar en la placa al video principal.
+            let (fps, q) = (s.fps, if lane == Lane::Clip { s.quality.min(50) } else { s.quality });
             let name = match lane {
                 Lane::Main => "encoder",
                 Lane::Vert => "encoder-vertical",
@@ -420,7 +421,7 @@ impl Engine {
         if self.replay.is_some() {
             return Ok(());
         }
-        let secs = s.replay_secs.clamp(5, 300);
+        let secs = s.replay_secs.clamp(5, config::MAX_REPLAY);
         let hub = self.ensure(s, Lane::Main)?;
         self.replay = Some(output::spawn_replay(&hub, secs)?);
         // El clip vertical es opcional: si la placa no da para otro encoder, sigue solo el horizontal.
@@ -437,6 +438,13 @@ impl Engine {
         }
         log::info!("repetición instantánea prendida ({secs} s{})", if self.replay_v.is_some() { ", también vertical" } else { "" });
         Ok(())
+    }
+
+    /// Cambia la duración de los clips. Lo que ya está en memoria no se pierde.
+    pub fn set_replay_secs(&self, secs: u32) {
+        for r in [&self.replay, &self.replay_v].into_iter().flatten() {
+            r.seconds.store(secs.clamp(5, config::MAX_REPLAY), Ordering::Relaxed);
+        }
     }
 
     /// Guarda los últimos segundos en MP4 dentro de `dir`: el horizontal y, si está prendido, el vertical.

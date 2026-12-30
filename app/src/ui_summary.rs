@@ -313,6 +313,7 @@ impl Vivo {
         match fix {
             Fix::Res(w, h) => {
                 (s.width, s.height) = (w, h);
+                s.canvas_h = if h <= 720 { 720 } else { 1080 };
                 let rec = config::suggested_kbps(w, h, s.fps);
                 s.kbps = if h < 1080 { s.kbps.min(rec) } else { s.kbps.max(rec) };
             }

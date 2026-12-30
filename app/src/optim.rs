@@ -249,10 +249,31 @@ pub fn analyze() -> Report {
         });
     }
 
+    if crate::tienda::is_store() {
+        // La Store no deja cambiar estos ajustes de Windows: se abre su pantalla para hacerlo a mano.
+        for c in checks.iter_mut().filter(|c| c.action.is_some() && settings_page(c.id).is_some()) {
+            c.action = Some(tr("Abrir en Configuración").into());
+        }
+    }
+
     Report { checks, heavy: heavy_processes() }
 }
 
+/// La pantalla de Configuración de Windows donde está cada ajuste que vive en el registro.
+fn settings_page(id: &str) -> Option<&'static str> {
+    match id {
+        "modo_juego" => Some("ms-settings:gaming-gamemode"),
+        "grabacion_fondo" => Some("ms-settings:gaming-gamedvr"),
+        "juegos_ventana" => Some("ms-settings:display-advancedgraphics"),
+        _ => None,
+    }
+}
+
 pub fn apply(id: &str) -> Result<String> {
+    if let Some(page) = settings_page(id).filter(|_| crate::tienda::is_store()) {
+        let _ = Command::new("cmd").args(["/c", "start", page]).creation_flags(NO_WINDOW).spawn();
+        return Ok(tr("Se abrió Configuración de Windows: cambialo ahí").into());
+    }
     let mut undo = load_undo();
     let msg = match id {
         "energia" => {
@@ -304,7 +325,7 @@ const AUTO: &[&str] = &["energia", "modo_juego", "grabacion_fondo", "juegos_vent
 pub fn optimize_all() -> (Vec<String>, Vec<String>, Report) {
     let before = analyze();
     let (mut done, mut failed) = (Vec::new(), Vec::new());
-    for c in before.checks.iter().filter(|c| c.state == State::Improve && AUTO.contains(&c.id)) {
+    for c in before.checks.iter().filter(|c| c.state == State::Improve && AUTO.contains(&c.id) && !(crate::tienda::is_store() && settings_page(c.id).is_some())) {
         match apply(c.id) {
             Ok(m) => done.push(m),
             Err(e) => failed.push(format!("{}: {e:#}", c.title)),

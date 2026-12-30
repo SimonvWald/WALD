@@ -60,6 +60,8 @@ pub const REC_FORMATS: &[(&str, &str)] = &[
 
 /// Límites de la salida horizontal. Ancho y alto pares (lo pide el encoder H.264).
 pub const MIN_W: u32 = 320;
+/// Duración máxima de un clip, en segundos.
+pub const MAX_REPLAY: u32 = 180;
 pub const MAX_W: u32 = 1920;
 pub const MIN_H: u32 = 180;
 pub const MAX_H: u32 = 1080;
@@ -122,6 +124,8 @@ pub struct Settings {
     pub kick_refresh: String,
     pub kick_expires: u64,
     /// Salida vertical.
+    /// Alto de la imagen que arma WALD antes de mandarla: 1080 o 720 (más liviano).
+    pub canvas_h: u32,
     pub vwidth: u32,
     pub vheight: u32,
     pub vkbps: u32,
@@ -187,7 +191,7 @@ impl Default for Settings {
             height: 1080,
             fps: 30,
             kbps: 6000,
-            quality: 100,
+            quality: 50, // con 100, una placa de hace unos años no llega a 1080p a 60
             cursor: true,
             mic: true,
             desktop: true,
@@ -202,6 +206,7 @@ impl Default for Settings {
             kick_access: String::new(),
             kick_refresh: String::new(),
             kick_expires: 0,
+            canvas_h: 1080,
             vwidth: 1080,
             vheight: 1920,
             vkbps: 6000,
@@ -246,11 +251,20 @@ pub fn write_whole(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     std::fs::write(path, text)
 }
 
+/// Donde WALD guarda lo suyo: al lado del programa o, en la versión de la Store, en su carpeta de datos.
 pub fn app_dir() -> PathBuf {
+    if let Some(d) = crate::tienda::data_dir() {
+        return d.clone();
+    }
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Carpeta de las grabaciones (y de los clips, si no se eligió otra).
+pub fn rec_dir() -> PathBuf {
+    crate::tienda::videos_dir().unwrap_or_else(|| app_dir().join("grabaciones"))
 }
 
 pub fn path() -> PathBuf {
@@ -261,7 +275,7 @@ impl Settings {
     /// Carpeta donde se guardan los clips.
     pub fn clips_folder(&self) -> PathBuf {
         if self.clips_dir.trim().is_empty() {
-            app_dir().join("grabaciones")
+            rec_dir()
         } else {
             PathBuf::from(self.clips_dir.trim())
         }
@@ -272,6 +286,7 @@ impl Settings {
         self.width = self.width.clamp(MIN_W, MAX_W) & !1;
         self.height = self.height.clamp(MIN_H, MAX_H) & !1;
         self.fps = self.fps.clamp(MIN_FPS, MAX_FPS);
+        self.canvas_h = if self.canvas_h == 720 { 720 } else { 1080 };
     }
 
     pub fn load() -> Self {
@@ -299,7 +314,7 @@ impl Settings {
                 "alto" => s.height = v.parse().unwrap_or(1080),
                 "fps" => s.fps = v.parse().unwrap_or(30),
                 "kbps" => s.kbps = v.parse().unwrap_or(6000),
-                "calidad" => s.quality = v.parse().unwrap_or(100),
+                "calidad" => s.quality = v.parse().unwrap_or(50),
                 "cursor" => s.cursor = b,
                 "mic" => s.mic = b,
                 "escritorio" => s.desktop = b,
@@ -321,6 +336,7 @@ impl Settings {
                 "kick_acceso" => s.kick_access = v.to_string(),
                 "kick_renovar" => s.kick_refresh = v.to_string(),
                 "kick_vence" => s.kick_expires = v.parse().unwrap_or(0),
+                "lienzo" => s.canvas_h = v.parse().unwrap_or(1080),
                 "vancho" => s.vwidth = v.parse().unwrap_or(1080),
                 "valto" => s.vheight = v.parse().unwrap_or(1920),
                 "vkbps" => s.vkbps = v.parse().unwrap_or(6000),
@@ -338,7 +354,7 @@ impl Settings {
                 "avisar_version" => s.update_notice = b,
                 "camara_virtual_usada" => s.vcam_used = b,
                 "ayuda_mover_vista" => s.move_hint_seen = b,
-                "repeticion_seg" => s.replay_secs = v.parse::<u32>().unwrap_or(30).clamp(5, 300),
+                "repeticion_seg" => s.replay_secs = v.parse::<u32>().unwrap_or(30).clamp(5, MAX_REPLAY),
                 "repeticion_auto" => s.replay_auto = b,
                 "transicion_ms" => s.transition_ms = v.parse::<u32>().unwrap_or(300).min(3000),
                 k if k.starts_with("atajo_") => {
@@ -384,6 +400,7 @@ impl Settings {
         t += &format!("canal_kick={}\n", self.kick_channel);
         t += &format!("kick_app_id={}\nkick_app_secreto={}\n", self.kick_app_id, self.kick_app_secret);
         t += &format!("kick_acceso={}\nkick_renovar={}\nkick_vence={}\n", self.kick_access, self.kick_refresh, self.kick_expires);
+        t += &format!("lienzo={}\n", self.canvas_h);
         t += &format!("vancho={}\nvalto={}\nvkbps={}\n", self.vwidth, self.vheight, self.vkbps);
         t += &format!("repeticion_seg={}\nrepeticion_auto={}\ntransicion_ms={}\n", self.replay_secs, b(self.replay_auto), self.transition_ms);
         t += &format!("clip_vertical={}\ncarpeta_clips={}\nidioma={}\npistas_separadas={}\nformato_grabacion={}\n", b(self.clip_vertical), self.clips_dir, self.lang, b(self.split_tracks), self.rec_format);

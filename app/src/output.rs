@@ -434,7 +434,8 @@ pub struct Replay {
     pub stats: Arc<DestStats>,
     pub handle: JoinHandle<()>,
     pub buffer: Arc<Mutex<std::collections::VecDeque<Arc<Packet>>>>,
-    pub seconds: u32,
+    /// Cuánto se guarda. Se puede cambiar con la repetición prendida, sin perder lo que ya juntó.
+    pub seconds: Arc<AtomicU32>,
 }
 
 pub fn spawn_replay(hub: &Arc<Hub>, seconds: u32) -> anyhow::Result<Replay> {
@@ -442,14 +443,16 @@ pub fn spawn_replay(hub: &Arc<Hub>, seconds: u32) -> anyhow::Result<Replay> {
     let buffer: Arc<Mutex<std::collections::VecDeque<Arc<Packet>>>> = Arc::default();
     let buf = buffer.clone();
     let st = stats.clone();
-    // Se guarda un GOP (2 s) de más para que siempre haya un keyframe al principio del clip.
-    let keep_ms = seconds * 1000 + 2500;
+    let seconds = Arc::new(AtomicU32::new(seconds));
+    let secs = seconds.clone();
     let handle = std::thread::Builder::new().name("repeticion".into()).spawn(move || {
         st.state.store(STATE_LIVE, Ordering::Relaxed);
         for p in rx.iter() {
             if !matches!(p.kind, Kind::Video { .. } | Kind::Audio) {
                 continue;
             }
+            // Se guarda un GOP (2 s) de más para que siempre haya un keyframe al principio del clip.
+            let keep_ms = secs.load(Ordering::Relaxed) * 1000 + 2500;
             let newest = p.ts_ms;
             let mut b = buf.lock().unwrap();
             b.push_back(p);
@@ -467,7 +470,7 @@ impl Replay {
     pub fn snapshot(&self) -> Vec<Arc<Packet>> {
         let b = self.buffer.lock().unwrap();
         let Some(newest) = b.back().map(|p| p.ts_ms) else { return Vec::new() };
-        let from = newest.saturating_sub(self.seconds * 1000);
+        let from = newest.saturating_sub(self.seconds.load(Ordering::Relaxed) * 1000);
         let start = b
             .iter()
             .enumerate()
@@ -491,5 +494,25 @@ impl Replay {
             .map(|(i, _)| i)
             .unwrap_or(0);
         b.iter().skip(start).cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    /// Alargar la duración con la repetición prendida no borra lo que ya estaba guardado, y achicarla recorta el clip.
+    #[test]
+    fn cambia_la_duracion_sin_perder() {
+        let p = |ts: u32| Arc::new(Packet { kind: Kind::Video { key: ts % 2000 == 0 }, ts_ms: ts, body: Vec::new() });
+        let hub = Arc::new(Hub::new());
+        let r = spawn_replay(&hub, 30).unwrap();
+        r.buffer.lock().unwrap().extend((0..=60).map(|s| p(s * 1000)));
+        let len = |r: &Replay| r.snapshot().last().unwrap().ts_ms - r.snapshot()[0].ts_ms;
+        assert_eq!(len(&r), 30_000);
+        r.seconds.store(60, Ordering::Relaxed);
+        assert_eq!(len(&r), 60_000);
+        r.seconds.store(10, Ordering::Relaxed);
+        assert_eq!(len(&r), 10_000);
     }
 }

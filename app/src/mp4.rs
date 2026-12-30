@@ -459,20 +459,26 @@ pub fn write(path: &str, width: u32, height: u32, video_seq: &Packet, audio_seq:
     if video.config.len() < 7 {
         bail!("falta la configuración del video");
     }
-    let mut mdat: Vec<u8> = Vec::new();
+    // Solo se anotan los pedazos: con clips de 3 minutos, juntarlos en memoria ocuparía el doble.
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut size = 0u64;
+    let mut add = |data| {
+        let at = size;
+        parts.push(data);
+        size += <[u8]>::len(data) as u64;
+        at
+    };
     let mut vts: Vec<u32> = Vec::new();
     for p in packets {
         match p.kind {
             Kind::Video { key } if p.ts_ms >= t0 => {
                 let data = p.body.get(5..).unwrap_or(&[]);
-                video.samples.push((data.len() as u32, 0, key, mdat.len() as u64));
+                video.samples.push((data.len() as u32, 0, key, add(data)));
                 vts.push(p.ts_ms - t0);
-                mdat.extend(data);
             }
             Kind::Audio if p.ts_ms >= t0 && audio_seq.is_some() => {
                 let data = p.body.get(2..).unwrap_or(&[]);
-                audio.samples.push((data.len() as u32, 1024, false, mdat.len() as u64));
-                mdat.extend(data);
+                audio.samples.push((data.len() as u32, 1024, false, add(data)));
             }
             _ => {}
         }
@@ -487,13 +493,22 @@ pub fn write(path: &str, width: u32, height: u32, video_seq: &Packet, audio_seq:
     // El tamaño del índice no depende de las posiciones: se arma una vez para medirlo.
     let mdat_start = ftyp.len() as u64 + moov(&video, &audio, width, height, 0).len() as u64 + 8;
     let moov = moov(&video, &audio, width, height, mdat_start);
-    let mut out = Vec::with_capacity(mdat_start as usize + mdat.len());
-    out.extend(&ftyp);
-    out.extend(&moov);
-    out.extend(((mdat.len() + 8) as u32).to_be_bytes());
-    out.extend(b"mdat");
-    out.extend(&mdat);
-    std::fs::write(path, out).with_context(|| format!("no se pudo escribir {path}"))?;
+    let save = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(path)?);
+        out.write_all(&ftyp)?;
+        out.write_all(&moov)?;
+        out.write_all(&(size as u32 + 8).to_be_bytes())?;
+        out.write_all(b"mdat")?;
+        for p in &parts {
+            out.write_all(p)?;
+        }
+        out.flush()
+    };
+    if let Err(e) = save() {
+        let _ = std::fs::remove_file(path); // no dejar un clip a medias
+        return Err(e).with_context(|| format!("no se pudo escribir {path}"));
+    }
     Ok(())
 }
 

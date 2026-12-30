@@ -49,6 +49,9 @@ pub struct Updates {
 impl Updates {
     /// Se llama en cada dibujo; solo trabaja cuando toca preguntar o llegó la respuesta.
     pub fn tick(&mut self) {
+        if crate::tienda::is_store() {
+            return; // la actualiza la Store
+        }
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             if let Some(r) = self.job.take().and_then(|j| j.join().ok()).flatten() {
                 if newer(&r.version, &current()) {
@@ -347,6 +350,9 @@ fn extract(msi: &Path, out: &Path) -> Result<()> {
 
 /// `--actualizar`: lo mismo que el botón, sin abrir la ventana.
 pub fn from_console() -> Result<String> {
+    if crate::tienda::is_store() {
+        bail!("esta versión la actualiza la Microsoft Store");
+    }
     let r = latest().context("no se pudo mirar si hay una versión nueva")?;
     if !newer(&r.version, &current()) {
         return Ok(format!("Ya tenés la última versión ({}).", current()));

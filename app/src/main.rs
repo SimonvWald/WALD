@@ -35,6 +35,7 @@ mod plugins;
 mod rtmp;
 mod scene;
 mod sources;
+mod tienda;
 mod ui;
 mod update;
 
@@ -236,6 +237,9 @@ fn main() {
         // La captura moderna del escritorio exige que el proceso maneje DPI por monitor.
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    if gui_mode {
+        tienda::bring_settings();
+    }
     let mut logger = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     logger.format_target(false).format_timestamp(None);
     if gui_mode {
@@ -261,11 +265,12 @@ fn main() {
     // Prueba de la repetición instantánea: graba en memoria y guarda un clip MP4.
     if args.iter().any(|a| a == "--prueba-repeticion") {
         let r = (|| -> Result<String> {
-            let settings = Settings { replay_secs: 5, ..Settings::load() };
+            let secs = args.iter().skip_while(|a| *a != "--prueba-repeticion").nth(1).and_then(|v| v.parse().ok()).unwrap_or(5);
+            let settings = Settings { replay_secs: secs, ..Settings::load() };
             let col = scene::Collection::load();
             let mut engine = engine::Engine::new(&settings, &col)?;
             engine.start_replay(&settings)?;
-            std::thread::sleep(Duration::from_secs(9));
+            std::thread::sleep(Duration::from_secs(secs as u64 + 4));
             let (paths, h) = engine.save_replay(&settings.clips_folder())?;
             h.join().map_err(|_| anyhow::anyhow!("el hilo del clip falló"))??;
             Ok(paths.join(" | "))
