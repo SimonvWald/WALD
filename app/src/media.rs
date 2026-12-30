@@ -420,7 +420,7 @@ const ASTREAM: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 /// Abre el sonido de un video, ya convertido a 48 kHz estéreo de 16 bits.
 unsafe fn open_sound(path: &str) -> Result<IMFSourceReader> {
     let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-    let reader = MFCreateSourceReaderFromURL(PCWSTR(p.as_ptr()), None).with_context(|| format!("no se pudo abrir el video {path}"))?;
+    let reader = MFCreateSourceReaderFromURL(PCWSTR(p.as_ptr()), None).with_context(|| crate::tf!("no se pudo abrir el video {}", path))?;
     let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
     reader.SetStreamSelection(ASTREAM, true).context("este video no tiene sonido")?;
     let out = MFCreateMediaType()?;
@@ -431,7 +431,7 @@ unsafe fn open_sound(path: &str) -> Result<IMFSourceReader> {
     out.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
     out.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
     out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 48_000 * 4)?;
-    reader.SetCurrentMediaType(ASTREAM, None, &out).context("Windows no sabe leer el sonido de este video (probá con un .mp4)")?;
+    reader.SetCurrentMediaType(ASTREAM, None, &out).context(crate::i18n::tr("Windows no sabe leer el sonido de este video (probá con un .mp4)"))?;
     Ok(reader)
 }
 
@@ -450,7 +450,7 @@ pub struct VideoSound {
 
 impl VideoSound {
     pub fn open(path: &str) -> Result<Self> {
-        anyhow::ensure!(std::path::Path::new(path).exists(), "no se encontró el video {path}");
+        anyhow::ensure!(std::path::Path::new(path).exists(), "{}", crate::tf!("no se encontró el video {}", path));
         let reader = SendReader(unsafe { open_sound(path)? });
         let stop = Arc::new(AtomicBool::new(false));
         let queue: Arc<Mutex<VecDeque<(i64, Vec<i16>)>>> = Default::default();
@@ -544,13 +544,13 @@ unsafe fn open_video(path: &str) -> Result<(IMFSourceReader, u32, u32, i32)> {
     let attrs = attrs.context("sin atributos")?;
     attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
     let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-    let reader = MFCreateSourceReaderFromURL(PCWSTR(p.as_ptr()), &attrs).with_context(|| format!("no se pudo abrir el video {path}"))?;
+    let reader = MFCreateSourceReaderFromURL(PCWSTR(p.as_ptr()), &attrs).with_context(|| crate::tf!("no se pudo abrir el video {}", path))?;
     let _ = reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false);
-    reader.SetStreamSelection(VSTREAM, true).context("el archivo no tiene video")?;
+    reader.SetStreamSelection(VSTREAM, true).context(crate::i18n::tr("el archivo no tiene video"))?;
     let out = MFCreateMediaType()?;
     out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
     out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-    reader.SetCurrentMediaType(VSTREAM, None, &out).context("Windows no sabe leer este video (probá con un .mp4)")?;
+    reader.SetCurrentMediaType(VSTREAM, None, &out).context(crate::i18n::tr("Windows no sabe leer este video (probá con un .mp4)"))?;
     let cur = reader.GetCurrentMediaType(VSTREAM)?;
     let size = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
     let (w, h) = ((size >> 32) as u32, (size & 0xffff_ffff) as u32);
@@ -605,7 +605,7 @@ unsafe fn copy_rgb32(buf: &IMFMediaBuffer, w: u32, h: u32, stride: i32, out: &mu
 
 impl VideoFileSource {
     pub fn new(path: &str, looped: bool) -> Result<Self> {
-        anyhow::ensure!(std::path::Path::new(path).exists(), "no se encontró el video {path}");
+        anyhow::ensure!(std::path::Path::new(path).exists(), "{}", crate::tf!("no se encontró el video {}", path));
         let stop = Arc::new(AtomicBool::new(false));
         let frame: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
         let error = Arc::new(Mutex::new(None));

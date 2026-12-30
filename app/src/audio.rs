@@ -302,14 +302,14 @@ impl Source {
                     let dev = match kind {
                         AudioKind::Mic { device } if !device.is_empty() => {
                             let w: Vec<u16> = device.encode_utf16().chain(Some(0)).collect();
-                            let dev = en.GetDevice(windows::core::PCWSTR(w.as_ptr())).context("ese micrófono no está conectado")?;
+                            let dev = en.GetDevice(windows::core::PCWSTR(w.as_ptr())).context(crate::i18n::tr("ese micrófono no está conectado"))?;
                             // Desconectado o desactivado: se reintenta solo cada unos segundos.
                             if dev.GetState().unwrap_or(DEVICE_STATE_UNPLUGGED) != DEVICE_STATE_ACTIVE {
-                                bail!("ese micrófono no está conectado");
+                                bail!("{}", crate::i18n::tr("ese micrófono no está conectado"));
                             }
                             dev
                         }
-                        _ => en.GetDefaultAudioEndpoint(flow, eConsole).context("no hay dispositivo de audio")?,
+                        _ => en.GetDefaultAudioEndpoint(flow, eConsole).context(crate::i18n::tr("no hay dispositivo de audio"))?,
                     };
                     let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
                     client.Initialize(
@@ -324,7 +324,7 @@ impl Source {
                 }
                 AudioKind::App { exe } => {
                     let pids = pids_of(exe);
-                    let pid = *pids.first().with_context(|| format!("{exe} no está abierto"))?;
+                    let pid = *pids.first().with_context(|| crate::tf!("{} no está abierto", exe))?;
                     let client = app_client(pid)?;
                     client
                         .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2_000_000, 0, &fmt, None)

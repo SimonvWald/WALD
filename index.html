@@ -16,6 +16,11 @@
 <link rel="preload" href="letra/bowlby.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="letra/league.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="gata/canta.webp" as="image">
+<script>
+// Si el equipo pide menos movimiento se respeta, pero cada uno puede prenderlo o apagarlo aca.
+var pideQuieto = matchMedia('(prefers-reduced-motion:reduce)').matches, eligio = null; try { eligio = localStorage.getItem('animaciones'); } catch (e) {}
+var quieto = eligio ? eligio === 'no' : pideQuieto; document.documentElement.classList.add(quieto ? 'quieta' : 'con-js');
+</script>
 <style>
 @font-face{font-family:Bowlby;src:url(letra/bowlby.woff2) format("woff2");font-display:swap}
 @font-face{font-family:League;src:url(letra/league.woff2) format("woff2");font-stretch:75% 100%;font-display:swap}
@@ -263,7 +268,12 @@ dialog .entrada{margin-top:22px}
  table{table-layout:fixed}th,td{padding:12px 8px 11px 0;font-size:14.5px;line-height:1.3;overflow-wrap:break-word}thead td{width:29%}thead th{font-size:22px}thead th:last-child{width:28%}
  .fin .mad{--h:12.5vw}.fin p{font-size:16px}.fin .entrada{font-size:19px}
 }
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.quieta *,.quieta *::before,.quieta *::after{animation:none!important;transition:none!important}
+.movimiento{position:fixed;z-index:19;right:var(--aire);bottom:18px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;max-width:min(350px,calc(100vw - 2*var(--aire)));background:var(--negro);color:#fff;padding:13px 15px 13px 19px;font-weight:600;line-height:1.3;box-shadow:0 12px 22px -8px #150b10a0}
+.movimiento[hidden]{display:none}
+.movimiento button{border:0;cursor:pointer;background:var(--amarillo);color:var(--negro);font-weight:800;padding:10px 16px}
+.movimiento button+button{background:none;color:#fff;text-decoration:underline;text-underline-offset:.2em;padding:10px 4px}
+.movimiento :focus-visible{outline-color:#fff}
 </style>
 </head>
 <body>
@@ -271,6 +281,8 @@ dialog .entrada{margin-top:22px}
   <a class="marca" href="#inicio"><img src="img/logo.png" alt="" width="36" height="36">WALD</a>
   <nav aria-label="Principal"><a href="#pelea">Cuánto usa</a><a href="#pasos">Cómo se usa</a><a href="#afiche">Tu afiche</a><a href="#ayuda">Ayuda</a><a class="baja" href="#descargar">Descargar gratis</a></nav>
 </header>
+
+<aside class="movimiento" id="movimiento" hidden aria-label="Animaciones">Tu equipo tiene las animaciones apagadas y esta página se mueve al bajar. <button type="button" id="prender">Prenderlas acá</button><button type="button" id="dejar">Dejarla quieta</button></aside>
 
 <main>
 <i class="ancla" id="inicio"></i>
@@ -304,7 +316,7 @@ dialog .entrada{margin-top:22px}
   <h2><span class="mad t"><b>Peso pluma</b></span> <span class="mad t"><b>vs. peso pesado</b></span></h2>
   <div class="balanza">
     <canvas class="gata" data-de="boxea" role="img" aria-label="La gata de plastilina, con guantes de box, le tira una piña a un bloque negro mucho más grande que ella."></canvas>
-    <div style="display:grid;gap:14px"><p class="kilos">WALD ocupa <b>8,3&nbsp;MB</b></p><i class="pesa w" style="--k:.119"></i></div>
+    <div style="display:grid;gap:14px"><p class="kilos">WALD ocupa <b>9&nbsp;MB</b></p><i class="pesa w" style="--k:.124"></i></div>
     <div class="pesa" style="--k:1"><p class="kilos">OBS ocupa <b>588&nbsp;MB</b></p></div>
   </div>
   <div class="piso"></div>
@@ -405,7 +417,7 @@ dialog .entrada{margin-top:22px}
   <div class="dichos">
     <h2><span class="mad"><b>Tu primer vivo empieza acá</b></span></h2>
     <a class="entrada" id="bajar" href="https://github.com/SimonvWald/WALD/releases/latest/download/WALD-Instalar.msi"><span>Descargar para Windows</span><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v14M5 11l7 7 7-7"/></svg></i></a>
-    <p>Gratis. Versión 1.0.15 · 29 de diciembre. <span id="bajadas"></span></p>
+    <p>Gratis. Versión 1.0.16 · 30 de diciembre. <span id="bajadas"></span></p>
     <p style="margin-top:2px">Windows puede mostrar un aviso. <button type="button" class="lnk" id="porque">Por qué y qué hacer</button></p>
   </div>
   <div class="letras" role="img" aria-label="La palabra WALD en letras grandes de plastilina, con la gata parada sobre la L.">
@@ -417,7 +429,7 @@ dialog .entrada{margin-top:22px}
   </div>
 </div></section>
 </main>
-<footer>Valorant y League of Legends son marcas de Riot Games. OBS Studio, Streamlabs, Kick, Twitch, YouTube y TikTok son marcas de sus dueños. WALD no está asociado con ninguno de ellos. <a href="firma.html">Code signing policy y privacidad</a></footer>
+<footer>Valorant y League of Legends son marcas de Riot Games. OBS Studio, Streamlabs, Kick, Twitch, YouTube y TikTok son marcas de sus dueños. WALD no está asociado con ninguno de ellos. <a href="firma.html">Code signing policy y privacidad</a> <button type="button" class="lnk" id="animar"></button></footer>
 
 <dialog id="aviso" aria-labelledby="aviso-t">
   <h2 id="aviso-t">Puede saltar un aviso de Windows</h2>
@@ -430,9 +442,13 @@ dialog .entrada{margin-top:22px}
 </dialog>
 
 <script>
-document.documentElement.classList.add('con-js');
 const $ = (q, d = document) => d.querySelector(q), $$ = (q, d = document) => [...d.querySelectorAll(q)];
-const quieto = matchMedia('(prefers-reduced-motion:reduce)').matches;
+// Prender o apagar las animaciones. La eleccion queda guardada en este navegador.
+{
+  const elegir = v => { try { localStorage.setItem('animaciones', v); } catch (e) {} location.reload(); }, cartel = $('#movimiento');
+  cartel.hidden = !(pideQuieto && !eligio); $('#prender').onclick = () => elegir('si'); $('#dejar').onclick = () => { try { localStorage.setItem('animaciones', 'no'); } catch (e) {} cartel.hidden = true; };
+  const b = $('#animar'); b.textContent = quieto ? 'Prender las animaciones' : 'Apagar las animaciones'; b.onclick = () => elegir(quieto ? 'si' : 'no');
+}
 
 // La rueda del mouse avanza de a saltos: esto los une en un solo movimiento. El panel tactil y el celular ya vienen suaves.
 if (!quieto) {

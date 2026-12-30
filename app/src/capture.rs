@@ -78,6 +78,7 @@ impl Gpu {
             let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
             let mut index = 0u32;
             let mut found = None;
+            let mut first = None;
             let mut a = 0;
             'adapters: while let Ok(adapter) = factory.EnumAdapters1(a) {
                 let mut o = 0;
@@ -86,12 +87,17 @@ impl Gpu {
                         found = Some((adapter.clone(), output));
                         break 'adapters;
                     }
+                    first.get_or_insert_with(|| (adapter.clone(), output));
                     index += 1;
                     o += 1;
                 }
                 a += 1;
             }
-            let (adapter, output) = found.with_context(|| format!("no existe el monitor {monitor} (hay {index})"))?;
+            // Si se desenchufó el monitor elegido, WALD abre igual con el primero.
+            if found.is_none() && first.is_some() {
+                log::warn!("no está el monitor {}: se usa el primero", monitor + 1);
+            }
+            let (adapter, output) = found.or(first).with_context(|| format!("no existe el monitor {monitor} (hay {index})"))?;
             let desc = adapter.GetDesc1()?;
             let name = String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_string();
             let luid = ((desc.AdapterLuid.HighPart as i64) << 32) | desc.AdapterLuid.LowPart as i64;

@@ -52,7 +52,7 @@ impl Chat {
                 while !sh.stop.load(Ordering::Relaxed) {
                     if let Err(e) = listen(&ch, &sh) {
                         log::warn!("chat de Kick: {e:#}");
-                        *sh.status.lock().unwrap() = format!("Sin conexión: {e}. Reintentando…");
+                        *sh.status.lock().unwrap() = crate::tf!("Sin conexión: {}. Reintentando…", e);
                     }
                     sh.connected.store(false, Ordering::Relaxed);
                     for _ in 0..wait * 10 {
@@ -78,7 +78,7 @@ impl Drop for Chat {
 }
 
 fn tls(host: &str) -> Result<native_tls::TlsStream<TcpStream>> {
-    let tcp = TcpStream::connect((host, 443)).with_context(|| format!("no se pudo conectar a {host}"))?;
+    let tcp = TcpStream::connect((host, 443)).with_context(|| crate::tf!("no se pudo conectar a {}", host))?;
     tcp.set_read_timeout(Some(Duration::from_secs(1)))?;
     tcp.set_nodelay(true)?;
     let conn = native_tls::TlsConnector::new()?;
@@ -95,10 +95,10 @@ fn read_head(s: &mut impl Read, deadline: Instant) -> Result<(String, Vec<u8>)> 
             return Ok((head, buf[p + 4..].to_vec()));
         }
         if Instant::now() > deadline {
-            bail!("el servidor no respondió");
+            bail!("{}", crate::i18n::tr("el servidor no respondió"));
         }
         match s.read(&mut tmp) {
-            Ok(0) => bail!("se cortó la conexión"),
+            Ok(0) => bail!("{}", crate::i18n::tr("se cortó la conexión")),
             Ok(n) => buf.extend(&tmp[..n]),
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
             Err(e) => return Err(e.into()),
@@ -109,7 +109,7 @@ fn read_head(s: &mut impl Read, deadline: Instant) -> Result<(String, Vec<u8>)> 
 /// Número de sala de chat y número de canal.
 fn chatroom_id(channel: &str) -> Result<(u64, u64)> {
     let v = channel_json(channel)?;
-    let room = v["chatroom"]["id"].as_u64().context("el canal no tiene chat")?;
+    let room = v["chatroom"]["id"].as_u64().context(crate::i18n::tr("el canal no tiene chat"))?;
     Ok((room, v["id"].as_u64().unwrap_or(0)))
 }
 
@@ -127,7 +127,7 @@ pub fn kick_viewers(channel: &str) -> Result<Option<u64>> {
 /// Datos públicos de un canal de Kick (kick.com/api/v2/channels/…).
 fn channel_json(channel: &str) -> Result<serde_json::Value> {
     if channel.is_empty() || !channel.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        bail!("nombre de canal inválido");
+        bail!("{}", crate::i18n::tr("nombre de canal inválido"));
     }
     let mut s = tls("kick.com")?;
     let req = format!(
@@ -151,7 +151,7 @@ fn channel_json(channel: &str) -> Result<serde_json::Value> {
     }
     let code = head.split_whitespace().nth(1).unwrap_or("");
     if code == "404" {
-        bail!("el canal «{channel}» no existe en Kick");
+        bail!("{}", crate::tf!("el canal «{}» no existe en Kick", channel));
     }
     if code != "200" {
         bail!("Kick respondió {code}");
@@ -292,7 +292,7 @@ fn hex_color(s: &str) -> [u8; 3] {
 }
 
 fn listen(channel: &str, sh: &Shared) -> Result<()> {
-    *sh.status.lock().unwrap() = format!("Buscando el canal {channel}…");
+    *sh.status.lock().unwrap() = crate::tf!("Buscando el canal {}…", channel);
     let (room, chan) = chatroom_id(channel)?;
     let mut s = tls(PUSHER_HOST)?;
     let key: [u8; 16] = std::array::from_fn(|i| (crate::clock::now_hns() >> (i % 8 * 8)) as u8 ^ (i as u8).wrapping_mul(37));
@@ -315,13 +315,13 @@ fn listen(channel: &str, sh: &Shared) -> Result<()> {
         let sub = format!(r#"{{"event":"pusher:subscribe","data":{{"auth":"","channel":"{c}"}}}}"#);
         send_frame(&mut s, 1, sub.as_bytes())?;
     }
-    *sh.status.lock().unwrap() = format!("Conectado al chat de {channel}");
+    *sh.status.lock().unwrap() = crate::tf!("Conectado al chat de {}", channel);
     sh.connected.store(true, Ordering::Relaxed);
     let mut last_rx = Instant::now();
     let mut tmp = [0u8; 16384];
     while !sh.stop.load(Ordering::Relaxed) {
         match s.read(&mut tmp) {
-            Ok(0) => bail!("el chat cerró la conexión"),
+            Ok(0) => bail!("{}", crate::i18n::tr("el chat cerró la conexión")),
             Ok(n) => {
                 buf.extend(&tmp[..n]);
                 last_rx = Instant::now();
@@ -332,7 +332,7 @@ fn listen(channel: &str, sh: &Shared) -> Result<()> {
         while let Some((op, payload)) = take_frame(&mut buf) {
             match op {
                 1 => handle(&payload, sh, &mut s)?,
-                8 => bail!("el chat cerró la conexión"),
+                8 => bail!("{}", crate::i18n::tr("el chat cerró la conexión")),
                 9 => send_frame(&mut s, 10, &payload)?,
                 _ => {}
             }

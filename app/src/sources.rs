@@ -259,7 +259,7 @@ pub struct MonitorSource {
 impl MonitorSource {
     fn new(gpu: &Gpu, index: u32) -> Result<Self> {
         let output = find_output(gpu, index)?;
-        let (dupl, w, h) = duplicate(gpu, &output).context("no se pudo capturar la pantalla")?;
+        let (dupl, w, h) = duplicate(gpu, &output).context(tr("no se pudo capturar la pantalla"))?;
         let origin = unsafe { output.GetDesc().map(|d| (d.DesktopCoordinates.left, d.DesktopCoordinates.top)).unwrap_or((0, 0)) };
         log::info!("pantalla {}: {w}x{h}", index + 1);
         Ok(Self {
@@ -571,7 +571,7 @@ impl WindowSource {
 
     fn connect(&mut self, gpu: &Gpu) -> Result<()> {
         let list = list_windows();
-        let hwnd = pick_window(&list, &self.exe, &self.title, self.last).with_context(|| format!("la ventana de {} no está abierta", self.exe))?.hwnd;
+        let hwnd = pick_window(&list, &self.exe, &self.title, self.last).with_context(|| tf!("la ventana de {} no está abierta", self.exe))?.hwnd;
         self.last = hwnd;
         self.known = list.iter().filter(|w| w.exe.eq_ignore_ascii_case(&self.exe)).map(|w| w.hwnd).collect();
         let hwnd = HWND(hwnd as *mut _);
@@ -874,6 +874,8 @@ struct CamFrame {
 }
 
 pub struct CameraSource {
+    /// El hilo dejó la cámara sin que se lo pidieran.
+    lost: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<CamFrame>>>,
     /// Búfer devuelto por la interfaz para reusarlo (sin reservar memoria en cada cuadro).
@@ -927,7 +929,7 @@ unsafe fn open_reader(link: &str, name: &str) -> Result<(IMFSourceReader, IMFMed
         .iter()
         .find(|(i, _)| i.link == link)
         .or_else(|| cams.iter().find(|(i, _)| i.name == name))
-        .with_context(|| format!("la cámara «{name}» no está conectada"))?;
+        .with_context(|| tf!("la cámara «{}» no está conectada", name))?;
     let source: IMFMediaSource = act.ActivateObject()?;
     let mut attrs = None;
     MFCreateAttributes(&mut attrs, 1)?;
@@ -979,7 +981,7 @@ unsafe fn open_reader(link: &str, name: &str) -> Result<(IMFSourceReader, IMFMed
     let format = [want, CamFormat::Nv12, CamFormat::Rgb32]
         .into_iter()
         .find(|f| set(*f).is_ok())
-        .context("la cámara no entrega un formato compatible")?;
+        .context(tr("la cámara no entrega un formato compatible"))?;
     let cur = reader.GetCurrentMediaType(STREAM)?;
     let size = cur.GetUINT64(&MF_MT_FRAME_SIZE)?;
     Ok((reader, source, (size >> 32) as u32, (size & 0xffff_ffff) as u32, format))
@@ -1064,8 +1066,9 @@ impl CameraSource {
         let frame: Arc<Mutex<Option<CamFrame>>> = Arc::new(Mutex::new(None));
         let spare = Arc::new(Mutex::new(Vec::new()));
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<()>>(1);
+        let lost = Arc::new(AtomicBool::new(false));
         {
-            let (stop, frame, spare, link, name) = (stop.clone(), frame.clone(), spare.clone(), link.to_string(), name.to_string());
+            let (stop, frame, spare, lost, link, name) = (stop.clone(), frame.clone(), spare.clone(), lost.clone(), link.to_string(), name.to_string());
             std::thread::Builder::new().name("camara".into()).spawn(move || unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 let Some(_turn) = CamTurn::wait(&link, &stop) else { return };
@@ -1076,21 +1079,30 @@ impl CameraSource {
                         return;
                     }
                 };
-                log::info!("cámara «{name}»: {w}x{h} {format:?}");
-                let _ = ready_tx.send(Ok(()));
+                // Recién con el primer cuadro se sabe que anda: algunas abren bien y después no mandan nada.
+                let mut waiting = Some(ready_tx);
                 let mut seq = 0u64;
+                let mut errors = 0;
                 while !stop.load(Ordering::Relaxed) {
                     let mut flags = 0u32;
                     let mut sample = None;
                     if let Err(e) = reader.ReadSample(STREAM, 0, None, Some(&mut flags), None, Some(&mut sample)) {
-                        log::warn!("cámara «{name}»: {}", e.message());
+                        // Otro programa la agarró o se desenchufó: se insiste 2 segundos y se suelta,
+                        // para abrirla de nuevo desde cero.
+                        errors += 1;
+                        if errors >= 10 {
+                            if let Some(tx) = waiting.take() {
+                                let _ = tx.send(Err(anyhow::anyhow!("{} ({})", tf!("la cámara «{}» no se pudo abrir", name), e.message())));
+                            }
+                            break;
+                        }
                         std::thread::sleep(std::time::Duration::from_millis(200));
                         continue;
                     }
                     if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 || flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
-                        log::warn!("la cámara «{name}» dejó de enviar imagen");
                         break;
                     }
+                    errors = 0;
                     let Some(sample) = sample else { continue };
                     let Ok(buf) = sample.ConvertToContiguousBuffer() else { continue };
                     let mut data = std::mem::take(&mut *spare.lock().unwrap());
@@ -1098,15 +1110,20 @@ impl CameraSource {
                         continue;
                     }
                     seq += 1;
+                    if let Some(tx) = waiting.take() {
+                        log::info!("cámara «{name}»: {w}x{h} {format:?}");
+                        let _ = tx.send(Ok(()));
+                    }
                     let old = frame.lock().unwrap().replace(CamFrame { data, w, h, format, seq });
                     if let Some(old) = old {
                         *spare.lock().unwrap() = old.data;
                     }
                 }
                 let _ = source.Shutdown();
+                lost.store(true, Ordering::Relaxed);
             })?;
         }
-        Ok(Self { stop, frame, spare, ready: Some(ready_rx), since: std::time::Instant::now(), failed: None, link: link.into(), name: name.into(), target: None, planes: Vec::new(), planes_key: (0, 0, None), conv: None, seq: 0 })
+        Ok(Self { stop, lost, frame, spare, ready: Some(ready_rx), since: std::time::Instant::now(), failed: None, link: link.into(), name: name.into(), target: None, planes: Vec::new(), planes_key: (0, 0, None), conv: None, seq: 0 })
     }
 }
 
@@ -1125,13 +1142,15 @@ impl CameraSource {
             match rx.try_recv() {
                 Ok(Ok(())) => (self.ready, self.failed) = (None, None),
                 Ok(Err(e)) => self.fail(format!("{e:#}")),
-                Err(TryRecvError::Disconnected) => self.fail(format!("la cámara «{}» no se pudo abrir", self.name)),
+                Err(TryRecvError::Disconnected) => self.fail(tf!("la cámara «{}» no se pudo abrir", self.name)),
                 Err(TryRecvError::Empty) if self.failed.is_none() && self.since.elapsed().as_secs() >= 10 => {
                     log::warn!("la cámara «{}» no respondió", self.name);
-                    self.failed = Some(format!("la cámara «{}» no respondió", self.name));
+                    self.failed = Some(tf!("la cámara «{}» no respondió", self.name));
                 }
                 Err(TryRecvError::Empty) => {}
             }
+        } else if self.failed.is_none() && self.lost.load(Ordering::Relaxed) {
+            self.fail(tf!("la cámara «{}» dejó de enviar imagen", self.name));
         } else if self.failed.is_some() && self.since.elapsed().as_secs() >= 3 {
             let failed = self.failed.take();
             let (link, name) = (self.link.clone(), self.name.clone());
@@ -1241,7 +1260,7 @@ impl StaticSource {
             let p: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
             let dec = wic
                 .CreateDecoderFromFilename(PCWSTR(p.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
-                .with_context(|| format!("no se pudo abrir la imagen {path}"))?;
+                .with_context(|| tf!("no se pudo abrir la imagen {}", path))?;
             let frame = dec.GetFrame(0)?;
             let conv = wic.CreateFormatConverter()?;
             conv.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;

@@ -708,10 +708,7 @@ impl Collection {
     }
 
     pub fn load() -> Self {
-        let mut c: Collection = std::fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).map_err(|e| log::warn!("vivo-escenas.json: {e}")).ok())
-            .unwrap_or_default();
+        let mut c = Self::load_from(&Self::path());
         if c.scenes.is_empty() {
             c.scenes.push(Scene::new("Escena"));
         }
@@ -728,10 +725,57 @@ impl Collection {
         c
     }
 
+    /// Lee las escenas. Si el archivo está dañado rescata lo que se entienda, o usa el respaldo del
+    /// último arranque; el dañado queda guardado al lado.
+    fn load_from(path: &std::path::Path) -> Self {
+        let Ok(bytes) = std::fs::read(path) else { return Self::default() };
+        let text = String::from_utf8_lossy(&bytes);
+        let backup = config::backup_path(path);
+        let why = match serde_json::from_str::<Self>(&text) {
+            Ok(c) => {
+                if !c.scenes.is_empty() {
+                    let _ = std::fs::copy(path, &backup);
+                }
+                return c;
+            }
+            Err(e) => e,
+        };
+        log::warn!("vivo-escenas.json: {why}");
+        let _ = std::fs::copy(path, path.with_file_name("vivo-escenas-dañado.json"));
+        if let Some(c) = Self::rescue(&text) {
+            log::warn!("escenas dañadas: se recuperaron {}", c.scenes.len());
+            return c;
+        }
+        let old = std::fs::read_to_string(&backup).ok().and_then(|t| serde_json::from_str::<Self>(&t).ok());
+        log::warn!("escenas dañadas: {}", if old.is_some() { "se usó el respaldo" } else { "no había respaldo" });
+        old.unwrap_or_default()
+    }
+
+    /// Una fuente que no se entiende (dañada, o de un WALD más nuevo) no tiene que llevarse a las demás.
+    fn rescue(text: &str) -> Option<Self> {
+        fn each<T: serde::de::DeserializeOwned>(v: &serde_json::Value) -> Vec<T> {
+            v.as_array().into_iter().flatten().filter_map(|x| serde_json::from_value(x.clone()).ok()).collect()
+        }
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let scenes: Vec<Scene> = v["scenes"]
+            .as_array()?
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.is_object())
+            .map(|(i, s)| Scene {
+                id: s["id"].as_u64().unwrap_or(1_000_000 + i as u64),
+                name: s["name"].as_str().map_or_else(|| format!("{} {}", tr("Escena"), i + 1), str::to_string),
+                folders: each(&s["folders"]),
+                items: each(&s["items"]),
+            })
+            .collect();
+        (!scenes.is_empty()).then(|| Self { scenes, current: v["current"].as_u64().unwrap_or(0) as usize, audio: each(&v["audio"]) })
+    }
+
     pub fn save(&self) {
         match serde_json::to_string_pretty(self) {
             Ok(t) => {
-                if let Err(e) = std::fs::write(Self::path(), t) {
+                if let Err(e) = config::write_whole(&Self::path(), &t) {
                     log::warn!("no se pudieron guardar las escenas: {e}");
                 }
             }
@@ -765,6 +809,33 @@ mod tests {
 
     fn it(id: u64, source: Source, rect: [f32; 4], folder: Option<u64>) -> Item {
         Item { id, name: id.to_string(), source, visible: true, locked: false, folder, rect, crop: [0.0; 4], vrect: None, look: Default::default() }
+    }
+
+    #[test]
+    fn un_archivo_danado_no_borra_las_escenas() {
+        let dir = std::env::temp_dir().join(format!("wald-escenas-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("vivo-escenas.json");
+        assert_eq!(Collection::load_from(&p).scenes.len(), Collection::default().scenes.len());
+        let mut s = Scene::new("Juego");
+        s.items = vec![it(1, Source::Color { rgba: [1, 2, 3, 4] }, [0.0, 0.0, 9.0, 9.0], None), it(2, Source::Monitor { index: 0 }, [0.0, 0.0, 9.0, 9.0], None)];
+        let c = Collection { scenes: vec![s, Scene::new("Pausa")], current: 1, audio: vec![] };
+        let good = serde_json::to_string_pretty(&c).unwrap();
+        config::write_whole(&p, &good).unwrap();
+        assert_eq!(Collection::load_from(&p).scenes.len(), 2);
+        // Cortado por la mitad, vacío o lleno de ceros: vuelve el respaldo.
+        for bad in [good[..good.len() / 2].as_bytes().to_vec(), vec![], vec![0; 400]] {
+            std::fs::write(&p, bad).unwrap();
+            let r = Collection::load_from(&p);
+            assert_eq!((r.scenes.len(), r.scenes[0].items.len(), r.current), (2, 2, 1));
+        }
+        // Una fuente de un WALD más nuevo: se pierde esa sola.
+        let mut v: serde_json::Value = serde_json::from_str(&good).unwrap();
+        v["scenes"][0]["items"][0]["source"] = serde_json::json!({"tipo": "holograma"});
+        std::fs::write(&p, v.to_string()).unwrap();
+        let r = Collection::load_from(&p);
+        assert_eq!((r.scenes.len(), r.scenes[0].items.len(), r.scenes[0].items[0].id), (2, 1, 2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

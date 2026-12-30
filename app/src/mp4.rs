@@ -242,7 +242,7 @@ pub fn from_flv(flv: &str, out: &str, width: u32, height: u32) -> Result<()> {
     // Hace falta lugar para otra copia. Si no alcanza, queda el .flv y no se llena el disco.
     let need = std::fs::metadata(flv)?.len() + (1 << 30);
     if free_space(out).is_some_and(|f| f < need) {
-        bail!("falta espacio en el disco: hacen falta {:.1} GB libres", need as f64 / (1u64 << 30) as f64);
+        bail!("{}", crate::tf!("falta espacio en el disco: hacen falta {} GB libres", format!("{:.1}", need as f64 / (1u64 << 30) as f64)));
     }
     let r = convert(flv, &part, out.ends_with(".mkv"), width, height).and_then(|_| Ok(std::fs::rename(&part, out)?));
     if r.is_err() {

@@ -224,11 +224,18 @@ pub(super) fn font_path(name: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// Una letra dañada cierra el programa si llega a egui.
+pub(super) fn font_ok(bytes: &[u8]) -> bool {
+    use ab_glyph::Font;
+    ab_glyph::FontRef::try_from_slice(bytes).is_ok_and(|f| f.units_per_em().is_some_and(|u| (16.0..=16384.0).contains(&u)))
+}
+
 /// Copia una letra (y su licencia, si está al lado) a la carpeta «temas». Devuelve el nombre del archivo.
 fn adopt_font(src: &Path) -> Result<String> {
     anyhow::ensure!(std::fs::metadata(src)?.len() <= FONT_MAX, "la letra pesa demasiado");
     let ext = src.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     anyhow::ensure!(ext == "ttf" || ext == "otf", "la letra tiene que ser .ttf u .otf");
+    anyhow::ensure!(font_ok(&std::fs::read(src)?), "{}", tr("esa letra está dañada"));
     std::fs::create_dir_all(dir())?;
     let name = src.file_name().ok_or_else(|| anyhow::anyhow!("archivo sin nombre"))?.to_string_lossy().into_owned();
     let dst = dir().join(&name);
@@ -311,7 +318,10 @@ pub(super) fn import(path: &Path) -> Result<ThemeFile> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| tr("Tema").into());
     let ext = path.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if ext == "json" {
-        let mut t: ThemeFile = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("no es un tema de WALD válido: {e}"))?;
+        let mut t: ThemeFile = serde_json::from_str(&text).map_err(|e| {
+            log::warn!("tema: {e}");
+            anyhow::anyhow!("{}", tr("ese archivo no es un tema de WALD"))
+        })?;
         anyhow::ensure!(!t.name.trim().is_empty(), "el tema no tiene nombre");
         // La letra viaja al lado del .json: se copia a la carpeta «temas».
         if !t.font.is_empty() {
@@ -768,6 +778,15 @@ fn theme_card(ui: &mut Ui, tf: &ThemeFile, on: bool, t: &Theme) -> egui::Respons
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn una_letra_danada_no_llega_a_egui() {
+        let good = std::fs::read("temas/Monocraft.ttf").or_else(|_| std::fs::read("C:/Windows/Fonts/arial.ttf")).unwrap();
+        assert!(font_ok(&good));
+        for bad in [&good[..100], &good[..0], b"no soy una letra"] {
+            assert!(!font_ok(bad));
+        }
+    }
 
     #[test]
     fn colores() {

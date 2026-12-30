@@ -68,7 +68,7 @@ impl BrowserSource {
 fn normalize(url: &str) -> Result<String> {
     let u = url.trim();
     if u.is_empty() {
-        anyhow::bail!("falta el link");
+        anyhow::bail!("{}", crate::i18n::tr("falta el link"));
     }
     Ok(if u.contains("://") { u.to_string() } else { format!("https://{u}") })
 }

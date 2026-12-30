@@ -289,7 +289,7 @@ impl Vivo {
                     if !p.description.is_empty() {
                         ui.label(RichText::new(&p.description).size(12.5));
                     }
-                    let uses: Vec<&str> = plugins::HOOKS.iter().filter(|h| p.has(h.0)).map(|h| h.1).collect();
+                    let uses: Vec<&str> = plugins::HOOKS.iter().filter(|h| p.has(h.0)).map(|h| tr(h.1)).collect();
                     if !uses.is_empty() {
                         ui.label(RichText::new(tf!("Reacciona a: {}", uses.join(", "))).size(11.5).color(t.weak));
                     }

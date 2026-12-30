@@ -191,7 +191,7 @@ fn setup_fonts_with(ctx: &egui::Context, custom: Option<(Vec<u8>, f32)>) {
         if name == "yahei" && !zh {
             continue;
         }
-        if let Some(bytes) = system_font(&dir.join(file)) {
+        if let Some(bytes) = system_font(&dir.join(file)).filter(|b| themes::font_ok(b)) {
             fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
             if front {
                 first.push(name.to_string());
@@ -209,7 +209,7 @@ fn setup_fonts_with(ctx: &egui::Context, custom: Option<(Vec<u8>, f32)>) {
         }
         list.extend(last.iter().cloned());
     }
-    if let Some((bytes, scale)) = custom {
+    if let Some((bytes, scale)) = custom.filter(|(b, _)| themes::font_ok(b)) {
         let data = egui::FontData::from_owned(bytes).tweak(egui::FontTweak { scale: scale.clamp(0.5, 1.6), ..Default::default() });
         fonts.font_data.insert("tema".into(), std::sync::Arc::new(data));
         for fam in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -1032,7 +1032,7 @@ impl Vivo {
     fn duplicate_scene(&mut self, i: usize) {
         let mut s = self.col.scenes[i].clone();
         s.id = scene::new_id();
-        s.name = format!("{} (copia)", s.name);
+        s.name = tf!("{} (copia)", s.name);
         let mut map = std::collections::HashMap::new();
         for f in &mut s.folders {
             let n = scene::new_id();
@@ -2253,7 +2253,7 @@ impl Vivo {
                             if idx.is_empty() {
                                 ui.horizontal(|ui| {
                                     ui.add_space(20.0);
-                                    ui.label(RichText::new(tr("vacía: clic derecho en una fuente → Mover a carpeta")).size(12.0).color(t.weak));
+                                    ui.add(egui::Label::new(RichText::new(tr("vacía: clic derecho en una fuente → Mover a carpeta")).size(12.0).color(t.weak)).wrap());
                                 });
                             }
                             for i in idx {
@@ -2409,7 +2409,14 @@ impl Vivo {
                             return;
                         }
                     }
-                    let r = ui.label(RichText::new(format!("{icon}  {}", a.name)).strong());
+                    // En un mezclador angosto el nombre se acorta: a la derecha van el volumen y los botones.
+                    let narrow = ui.available_width() < 300.0;
+                    let used = 104.0 + if Self::can_tune(a) { 72.0 } else { 0.0 } + if err.is_none() { 0.0 } else if narrow { 20.0 } else { 100.0 };
+                    let r = ui.scope(|ui| {
+                        ui.set_max_width((ui.available_width() - used).max(44.0));
+                        ui.add(egui::Label::new(RichText::new(format!("{icon}  {}", a.name)).strong()).truncate())
+                    });
+                    let r = r.inner;
                     let tip = match &a.kind {
                         k if k.video().is_some() => tr(VIDEO_SOUND_NOTE).to_string(),
                         AudioKind::App { exe } => tf!("Solo el sonido de {}", exe),
@@ -2430,7 +2437,7 @@ impl Vivo {
                         }
                     });
                     if let Some(e) = &err {
-                        ui.label(RichText::new(tr("⚠ no disponible")).size(12.0).color(Color32::from_rgb(240, 180, 60))).on_hover_text(e);
+                        ui.label(RichText::new(if narrow { "⚠" } else { tr("⚠ no disponible") }).size(12.0).color(Color32::from_rgb(240, 180, 60))).on_hover_text(e);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let mic_dev = if let AudioKind::Mic { device } = &a.kind { Some(device.clone()) } else { None };
@@ -2959,14 +2966,13 @@ impl Vivo {
             .filter(|i| self.col.scene().shown(i))
             .filter_map(|i| self.source_error(&i.source).map(|e| (i.name.clone(), e)))
             .collect();
-        for (n, (name, e)) in errs.iter().enumerate() {
-            painter.text(
-                rect.left_bottom() + Vec2::new(10.0, -12.0 - 18.0 * n as f32),
-                egui::Align2::LEFT_BOTTOM,
-                format!("⚠ {name}: {}", short(e, 90)),
-                FontId::proportional(13.0),
-                Color32::from_rgb(250, 200, 80),
-            );
+        let mut bottom = rect.bottom() - 12.0;
+        for (name, e) in &errs {
+            let color = Color32::from_rgb(250, 200, 80);
+            let g = painter.layout(format!("⚠ {name}: {}", short(e, 90)), FontId::proportional(13.0), color, (rect.width() - 20.0).max(60.0));
+            bottom -= g.size().y;
+            painter.galley(Pos2::new(rect.left() + 10.0, bottom), g, color);
+            bottom -= 3.0;
         }
     }
 
@@ -3257,7 +3263,11 @@ impl Vivo {
                         }
                         Source::Alerts { style } => {
                             ui.label(tr("Alertas"));
-                            ui.vertical(|ui| alert_style_editor(ui, style, &self.theme, self.hwnd));
+                            // Sin tope, la grilla crece sola en cada cuadro hasta salirse de la ventana.
+                            ui.vertical(|ui| {
+                                ui.set_max_width((ctx.screen_rect().width() - 200.0).clamp(360.0, 560.0));
+                                alert_style_editor(ui, style, &self.theme, self.hwnd)
+                            });
                             ui.end_row();
                         }
                         Source::Color { rgba } => {
@@ -3285,14 +3295,14 @@ impl Vivo {
                     ui.end_row();
                     ui.label(tr("Tamaño"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut it.rect[2]).prefix("ancho ").speed(1.0));
-                        ui.add(egui::DragValue::new(&mut it.rect[3]).prefix("alto ").speed(1.0));
+                        ui.add(egui::DragValue::new(&mut it.rect[2]).prefix(format!("{} ", tr("ancho"))).speed(1.0));
+                        ui.add(egui::DragValue::new(&mut it.rect[3]).prefix(format!("{} ", tr("alto"))).speed(1.0));
                     });
                     ui.end_row();
                     ui.label(tr("Recorte"));
                     ui.horizontal(|ui| {
-                        for (v, p) in it.crop.iter_mut().zip(["izq ", "arr ", "der ", "aba "]) {
-                            ui.add(egui::DragValue::new(v).prefix(p).speed(1.0).range(0.0..=8000.0));
+                        for (v, p) in it.crop.iter_mut().zip([tr("izq"), tr("arr"), tr("der"), tr("aba")]) {
+                            ui.add(egui::DragValue::new(v).prefix(format!("{p} ")).speed(1.0).range(0.0..=8000.0));
                         }
                     });
                     ui.end_row();

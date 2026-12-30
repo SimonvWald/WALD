@@ -371,7 +371,7 @@ impl Engine {
         }
         let dests: Vec<&config::Destination> = s.dests.iter().filter(|d| d.enabled).collect();
         if dests.is_empty() {
-            bail!("prendé al menos un destino (los botones de arriba) o agregá uno en Ajustes → Destinos");
+            bail!("{}", crate::i18n::tr("prendé al menos un destino (los botones de arriba) o agregá uno en Ajustes → Destinos"));
         }
         for d in &dests {
             rtmp::parse_url(&d.url).with_context(|| format!("destino inválido: {}", rtmp::redact(&d.url)))?;
@@ -424,7 +424,12 @@ impl Engine {
         let hub = self.ensure(s, Lane::Main)?;
         self.replay = Some(output::spawn_replay(&hub, secs)?);
         // El clip vertical es opcional: si la placa no da para otro encoder, sigue solo el horizontal.
-        if s.clip_vertical {
+        // Con el procesador tampoco: otro video más lo dejaría sin aire (y esperar de nuevo a la placa
+        // ocupada congela la ventana unos segundos).
+        let soft = self.main.as_ref().is_some_and(|p| p.encoder == encoder::SOFT_NAME);
+        if s.clip_vertical && soft {
+            log::warn!("clip vertical: apagado porque comprime el procesador");
+        } else if s.clip_vertical {
             match self.ensure(s, Lane::Clip).and_then(|hub| output::spawn_replay(&hub, secs)) {
                 Ok(r) => self.replay_v = Some(r),
                 Err(e) => log::warn!("clip vertical: {e:#}"),

@@ -226,6 +226,26 @@ impl Default for Settings {
     }
 }
 
+/// Copia de un archivo de ajustes, hecha la última vez que se abrió bien.
+pub fn backup_path(path: &std::path::Path) -> PathBuf {
+    let mut n = path.as_os_str().to_owned();
+    n.push(".respaldo");
+    n.into()
+}
+
+/// Escribe aparte y recién después reemplaza: si se corta en el medio, queda el archivo anterior.
+pub fn write_whole(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".nuevo");
+    let tmp = PathBuf::from(tmp);
+    if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).is_ok() {
+        return Ok(());
+    }
+    // OneDrive o un antivirus pueden tener tomado el archivo un instante.
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::write(path, text)
+}
+
 pub fn app_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -256,7 +276,18 @@ impl Settings {
 
     pub fn load() -> Self {
         let mut s = Settings::default();
-        let Ok(text) = std::fs::read_to_string(path()) else { return s };
+        let path = path();
+        let Ok(bytes) = std::fs::read(&path) else { return s };
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        // Si quedó vacío o dañado (se cortó la luz al guardar), el respaldo del último arranque.
+        let ok = |t: &str| t.lines().any(|l| l.starts_with("ancho=")) && !t.contains('\0');
+        let backup = backup_path(&path);
+        if ok(&text) {
+            let _ = std::fs::copy(&path, &backup);
+        } else if let Some(old) = std::fs::read_to_string(&backup).ok().filter(|t| ok(t)) {
+            log::warn!("vivo.ini estaba dañado: se usó el respaldo");
+            text = old;
+        }
         s.panel_seen = false;
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
@@ -366,7 +397,7 @@ impl Settings {
         for d in &self.dests {
             t += &format!("destino={}|{}|{}|{}|{}\n", d.name, d.url, d.platform, b(d.vertical), b(d.enabled));
         }
-        std::fs::write(path(), t)
+        write_whole(&path(), &t)
     }
 }
 

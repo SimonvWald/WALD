@@ -206,7 +206,7 @@ impl Vivo {
                 p.rect_filled(ar, rr(4.0), c.gamma_multiply(0.06));
                 p.extend(egui::Shape::dashed_line(&[ar.left_top(), ar.right_top(), ar.right_bottom(), ar.left_bottom(), ar.left_top()], Stroke::new(1.2f32, c.gamma_multiply(0.85)), 5.0, 3.0));
             }
-            if !self.vertical_dest() {
+            if !self.vertical_dest() && r.width() > 120.0 {
                 p.text(r.center_bottom() - Vec2::new(0.0, 12.0), egui::Align2::CENTER_BOTTOM, tr("Solo vista: prendé TikTok\npara transmitirla"), FontId::proportional(11.5), Color32::from_white_alpha(170));
             }
         }
