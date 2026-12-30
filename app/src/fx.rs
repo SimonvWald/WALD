@@ -89,15 +89,17 @@ pub struct Fx {
     pending: Vec<f32>,
     out: Vec<f32>,
     gate_gain: f32,
+    /// Cuánto está bajando el limitador (1 = nada).
+    limit: f32,
 }
 
 impl Fx {
     pub fn new() -> Self {
-        Self { cfg: AudioFx::default(), eq: Vec::new(), denoise: None, pending: Vec::new(), out: vec![0.0; DenoiseState::FRAME_SIZE], gate_gain: 1.0 }
+        Self { cfg: AudioFx::default(), eq: Vec::new(), denoise: None, pending: Vec::new(), out: vec![0.0; DenoiseState::FRAME_SIZE], gate_gain: 1.0, limit: 1.0 }
     }
 
     pub fn active(&self) -> bool {
-        self.cfg.denoise || self.cfg.gate || !self.eq.is_empty()
+        self.cfg.denoise || self.cfg.gate || self.cfg.gain_db != 0.0 || !self.eq.is_empty()
     }
 
     /// Frames retenidos por el supresor (todavía no salieron).
@@ -124,10 +126,11 @@ impl Fx {
     /// Procesa muestras estéreo i16 y agrega el resultado en `out` (puede devolver menos, por el bloque del supresor).
     pub fn process(&mut self, input: &[i16], out: &mut Vec<i16>) {
         let mut stereo: Vec<f32> = Vec::with_capacity(input.len());
+        let gain = 10f32.powf(self.cfg.gain_db / 20.0);
         if let Some(d) = &mut self.denoise {
             // RNNoise trabaja en mono, con muestras en la escala de i16.
             for fr in input.chunks_exact(2) {
-                self.pending.push((fr[0] as f32 + fr[1] as f32) * 0.5);
+                self.pending.push((fr[0] as f32 + fr[1] as f32) * 0.5 * gain);
             }
             let n = DenoiseState::FRAME_SIZE;
             let mut used = 0;
@@ -141,7 +144,7 @@ impl Fx {
             }
             self.pending.drain(..used);
         } else {
-            stereo.extend(input.iter().map(|&s| s as f32));
+            stereo.extend(input.iter().map(|&s| s as f32 * gain));
         }
         for fr in stereo.chunks_exact_mut(2) {
             for (ch, s) in fr.iter_mut().enumerate() {
@@ -162,6 +165,16 @@ impl Fx {
                 fr[1] *= self.gate_gain;
             }
         }
+        if self.cfg.gain_db > 0.0 {
+            // Con el micrófono subido, un grito saturaría: baja justo lo que se pasa y vuelve de a poco.
+            const TOP: f32 = 32768.0 * 0.89;
+            for fr in stereo.chunks_exact_mut(2) {
+                let lvl = fr[0].abs().max(fr[1].abs());
+                self.limit = (self.limit + (1.0 - self.limit) * 0.0002).min(TOP / lvl.max(TOP));
+                fr[0] *= self.limit;
+                fr[1] *= self.limit;
+            }
+        }
         out.extend(stereo.iter().map(|s| s.clamp(-32768.0, 32767.0) as i16));
     }
 }
@@ -169,6 +182,21 @@ impl Fx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_ganancia_sube_y_no_satura() {
+        let mut fx = Fx::new();
+        fx.configure(&AudioFx { gain_db: 20.0, ..Default::default() });
+        let wave = |a: f32| -> Vec<i16> { (0..9600).flat_map(|i| { let s = ((i as f32 * 0.05).sin() * a) as i16; [s, s] }).collect() };
+        let top = |v: &[i16]| v.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        let mut out = Vec::new();
+        fx.process(&wave(1000.0), &mut out);
+        assert!((9900..=10000).contains(&top(&out)), "{}", top(&out));
+        // Un grito: queda abajo del tope, sin cortarse.
+        out.clear();
+        fx.process(&wave(12000.0), &mut out);
+        assert!(top(&out) <= 29200, "{}", top(&out));
+    }
 
     #[test]
     fn ecualizador_plano_y_con_ganancia() {

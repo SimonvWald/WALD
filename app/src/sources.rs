@@ -8,7 +8,6 @@ use crate::scene::Source;
 use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use windows::core::{Interface, PCWSTR, PWSTR};
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
@@ -879,7 +878,11 @@ pub struct CameraSource {
     frame: Arc<Mutex<Option<CamFrame>>>,
     /// Búfer devuelto por la interfaz para reusarlo (sin reservar memoria en cada cuadro).
     spare: Arc<Mutex<Vec<u8>>>,
-    thread: Option<JoinHandle<()>>,
+    ready: Option<crossbeam_channel::Receiver<Result<()>>>,
+    since: std::time::Instant,
+    failed: Option<String>,
+    link: String,
+    name: String,
     target: Option<(Target, ID3D11RenderTargetView)>,
     planes: Vec<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
     planes_key: (u32, u32, Option<CamFormat>),
@@ -1024,16 +1027,48 @@ unsafe fn copy_frame(buf: &IMFMediaBuffer, w: u32, h: u32, format: CamFormat, ou
     true
 }
 
+/// Cámaras que algún hilo tiene abiertas. Quien quiera la misma espera a que la suelten.
+static CAMS_OPEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Mientras existe, la cámara es de este hilo.
+struct CamTurn(String);
+
+impl CamTurn {
+    /// None si mientras esperaba dejaron de necesitarla.
+    fn wait(link: &str, stop: &AtomicBool) -> Option<Self> {
+        while !stop.load(Ordering::Relaxed) {
+            {
+                let mut open = CAMS_OPEN.lock().unwrap();
+                if !open.iter().any(|l| l == link) {
+                    open.push(link.to_string());
+                    return Some(Self(link.to_string()));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        None
+    }
+}
+
+impl Drop for CamTurn {
+    fn drop(&mut self) {
+        CAMS_OPEN.lock().unwrap().retain(|l| *l != self.0);
+    }
+}
+
 impl CameraSource {
+    /// No espera a la cámara: puede tardar varios segundos (o no contestar nunca) y mientras tanto
+    /// el resto de la escena se tiene que seguir viendo. Lo que pase llega por `ready`.
     fn new(_gpu: &Gpu, link: &str, name: &str) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let frame: Arc<Mutex<Option<CamFrame>>> = Arc::new(Mutex::new(None));
         let spare = Arc::new(Mutex::new(Vec::new()));
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<()>>(1);
-        let thread = {
+        {
             let (stop, frame, spare, link, name) = (stop.clone(), frame.clone(), spare.clone(), link.to_string(), name.to_string());
             std::thread::Builder::new().name("camara".into()).spawn(move || unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let Some(_turn) = CamTurn::wait(&link, &stop) else { return };
                 let (reader, source, w, h, format) = match open_reader(&link, &name) {
                     Ok(x) => x,
                     Err(e) => {
@@ -1069,28 +1104,55 @@ impl CameraSource {
                     }
                 }
                 let _ = source.Shutdown();
-            })?
-        };
-        match ready_rx.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(e),
-            Err(_) => bail!("la cámara «{name}» no respondió"),
+            })?;
         }
-        Ok(Self { stop, frame, spare, thread: Some(thread), target: None, planes: Vec::new(), planes_key: (0, 0, None), conv: None, seq: 0 })
+        Ok(Self { stop, frame, spare, ready: Some(ready_rx), since: std::time::Instant::now(), failed: None, link: link.into(), name: name.into(), target: None, planes: Vec::new(), planes_key: (0, 0, None), conv: None, seq: 0 })
     }
 }
 
 impl Drop for CameraSource {
     fn drop(&mut self) {
+        // Sin esperar al hilo: si la cámara no contesta, trabaría la imagen. Termina solo y la suelta.
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+    }
+}
+
+impl CameraSource {
+    /// Mira cómo va la apertura. Si falló, prueba otra vez cada 3 segundos.
+    fn check(&mut self, gpu: &Gpu) -> Result<()> {
+        use crossbeam_channel::TryRecvError;
+        if let Some(rx) = &self.ready {
+            match rx.try_recv() {
+                Ok(Ok(())) => (self.ready, self.failed) = (None, None),
+                Ok(Err(e)) => self.fail(format!("{e:#}")),
+                Err(TryRecvError::Disconnected) => self.fail(format!("la cámara «{}» no se pudo abrir", self.name)),
+                Err(TryRecvError::Empty) if self.failed.is_none() && self.since.elapsed().as_secs() >= 10 => {
+                    log::warn!("la cámara «{}» no respondió", self.name);
+                    self.failed = Some(format!("la cámara «{}» no respondió", self.name));
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        } else if self.failed.is_some() && self.since.elapsed().as_secs() >= 3 {
+            let failed = self.failed.take();
+            let (link, name) = (self.link.clone(), self.name.clone());
+            *self = Self::new(gpu, &link, &name)?;
+            // El aviso queda hasta que la cámara ande.
+            self.failed = failed;
         }
+        Ok(())
+    }
+
+    fn fail(&mut self, why: String) {
+        if self.failed.as_ref() != Some(&why) {
+            log::warn!("{why}");
+        }
+        (self.ready, self.failed, self.since) = (None, Some(why), std::time::Instant::now());
     }
 }
 
 impl VideoSource for CameraSource {
     fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
+        self.check(gpu)?;
         let Some(f) = self.frame.lock().unwrap().take() else { return Ok(false) };
         if f.seq == self.seq {
             return Ok(false);
@@ -1158,6 +1220,10 @@ impl VideoSource for CameraSource {
 
     fn view(&self) -> Option<(&ID3D11ShaderResourceView, u32, u32)> {
         self.target.as_ref().map(|t| (&t.0.srv, t.0.w, t.0.h))
+    }
+
+    fn warning(&self) -> Option<&str> {
+        self.failed.as_deref()
     }
 }
 
@@ -1276,5 +1342,32 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
         assert!(s.full.is_none(), "al traer imágenes vuelve a la ventana");
+    }
+
+    /// Una cámara ocupada o que no está no frena el dibujo: se abre en su propio hilo.
+    #[test]
+    #[ignore = "usa la placa de video"]
+    fn la_camara_no_frena_la_escena() {
+        let gpu = Gpu::new(0).unwrap();
+        // Ocupada: otro la tiene y no la suelta.
+        let turn = CamTurn::wait("ocupada", &AtomicBool::new(false)).unwrap();
+        let t = std::time::Instant::now();
+        let mut c = CameraSource::new(&gpu, "ocupada", "Prueba").unwrap();
+        for _ in 0..30 {
+            assert!(!c.update(&gpu, false).unwrap());
+        }
+        drop(c);
+        assert!(t.elapsed().as_millis() < 100, "frenó {:?}", t.elapsed());
+        drop(turn);
+        // No existe: avisa y sigue probando, sin frenar.
+        let mut c = CameraSource::new(&gpu, "no-existe", "Prueba").unwrap();
+        let (start, mut worst) = (std::time::Instant::now(), std::time::Duration::ZERO);
+        while c.warning().is_none() && start.elapsed().as_secs() < 9 {
+            let t = std::time::Instant::now();
+            c.update(&gpu, false).unwrap();
+            worst = worst.max(t.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(c.warning().is_some() && worst.as_millis() < 50, "{worst:?} {:?}", c.warning());
     }
 }

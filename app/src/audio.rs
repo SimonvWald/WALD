@@ -284,6 +284,8 @@ struct Source {
     listen: Option<f32>,
     speaker: Option<Speaker>,
     speaker_retry: i64,
+    /// Se está ajustando este micrófono: mide lo que llega.
+    probe: Option<crate::mic::Probe>,
 }
 
 impl Source {
@@ -340,7 +342,7 @@ impl Source {
         let now = clock::now_hns();
         // Arranca alineada al reloj común, para no desfasarse de las demás.
         let written = now * RATE / 10_000_000 - RATE / 10;
-        Self { id, kind: kind.clone(), input, pid, qpc, buf: VecDeque::new(), written, last_packet: now, peak: 0, fx: crate::fx::Fx::new(), fx_out: Vec::new(), listen: None, speaker: None, speaker_retry: 0 }
+        Self { id, kind: kind.clone(), input, pid, qpc, buf: VecDeque::new(), written, last_packet: now, peak: 0, fx: crate::fx::Fx::new(), fx_out: Vec::new(), listen: None, speaker: None, speaker_retry: 0, probe: None }
     }
 
     /// Acomoda un pedazo de sonido que va en la posición `pos`: rellena el hueco anterior con
@@ -374,8 +376,16 @@ impl Source {
         }
     }
 
-    /// Agrega muestras al búfer pasando por los efectos (si hay).
+    /// Llegaron muestras de la fuente.
     fn push(&mut self, samples: &[i16]) {
+        if let Some(p) = &mut self.probe {
+            p.feed(samples);
+        }
+        self.apply(samples);
+    }
+
+    /// Agrega muestras al búfer pasando por los efectos (si hay).
+    fn apply(&mut self, samples: &[i16]) {
         if self.fx.active() {
             let mut out = std::mem::take(&mut self.fx_out);
             out.clear();
@@ -398,7 +408,7 @@ impl Source {
     fn pad(&mut self, frames: i64) {
         if frames > 0 && self.fx.active() {
             let zeros = vec![0i16; frames as usize * CH];
-            self.push(&zeros);
+            self.apply(&zeros);
             return;
         }
         if frames > 0 {
@@ -773,6 +783,8 @@ pub struct Shared {
     pub errors: Mutex<HashMap<u64, String>>,
     /// Pistas separadas de la grabación (solo si se pidieron).
     pub tracks: Mutex<Option<Arc<Tracks>>>,
+    /// Micrófono que se está ajustando y lo que se le midió hasta ahora.
+    pub probe: Mutex<Option<(u64, Vec<crate::mic::Level>)>>,
     /// La ventana de WALD está al frente (la persona puede estar probando el micrófono).
     pub listening: AtomicBool,
 }
@@ -786,6 +798,7 @@ impl Shared {
             levels: Mutex::new(HashMap::new()),
             errors: Mutex::new(HashMap::new()),
             tracks: Mutex::new(None),
+            probe: Mutex::new(None),
             listening: AtomicBool::new(true),
         }
     }
@@ -874,6 +887,15 @@ pub fn run(shared: Arc<Shared>) -> Result<()> {
             if let Err(e) = s.poll(now) {
                 log::warn!("audio {:?}: {e}", s.kind);
                 s.pid = u32::MAX; // se reabre en la próxima vuelta
+            }
+        }
+        {
+            let mut probe = shared.probe.lock().unwrap();
+            for s in &mut open {
+                match probe.as_mut().filter(|p| p.0 == s.id) {
+                    None => s.probe = None,
+                    Some(p) => p.1.append(&mut s.probe.get_or_insert_with(Default::default).levels),
+                }
             }
         }
         if now - last_meter > 500_000 {

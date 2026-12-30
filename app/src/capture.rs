@@ -681,7 +681,12 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                 if failed.get(key).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
                     continue;
                 }
-                match sources::open(gpu, &item.source) {
+                let t0 = std::time::Instant::now();
+                let opened = sources::open(gpu, &item.source);
+                if t0.elapsed().as_millis() > 150 {
+                    log::warn!("«{}» tardó {} ms en abrir y frenó la imagen", item.source.kind_label(), t0.elapsed().as_millis());
+                }
+                match opened {
                     Ok(src) => {
                         failed.remove(key);
                         shared.errors.lock().unwrap().remove(key);

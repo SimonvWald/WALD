@@ -1260,6 +1260,9 @@ impl Vivo {
             })
             .response
             .on_hover_text(tf!("Micrófono: {}\nTocá para elegir otro", dev_name));
+            if self.col.audio.iter().any(|a| a.id == sel && Self::can_tune(a)) && ui.button(tr("Ajustar solo")).on_hover_text(tr("Hablás unos segundos y WALD deja tu voz al volumen justo")).clicked() {
+                self.open_mic_tune(sel);
+            }
         });
         if let Some(d) = pick {
             self.set_mic_device(sel, d);
@@ -1273,6 +1276,12 @@ impl Vivo {
                 ui.add(egui::Slider::new(&mut fxc.gate_db, -70.0..=-20.0).suffix(" dB").show_value(true)).on_hover_text(tr("Umbral: más alto corta más"));
             }
         });
+        if fxc.gain_db != 0.0 {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Ganancia")).size(12.0).color(t.weak));
+                ui.add(egui::Slider::new(&mut fxc.gain_db, crate::mic::GAIN).step_by(0.5).suffix(" dB")).on_hover_text(tr("Cuánto sube o baja el micrófono antes de los efectos"));
+            });
+        }
         ui.add_space(4.0);
         let size = Vec2::new(ui.available_width(), (ui.available_height() - 28.0).max(60.0));
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());

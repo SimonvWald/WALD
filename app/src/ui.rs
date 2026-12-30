@@ -32,6 +32,8 @@ mod plug;
 mod summary;
 #[path = "ui_obs.rs"]
 mod obs_tab;
+#[path = "ui_mic.rs"]
+mod ui_mic;
 #[path = "ui_auto.rs"]
 mod auto_scene;
 #[path = "ui_profiles.rs"]
@@ -511,6 +513,8 @@ struct Vivo {
     rename: Option<Rename>,
     add: Option<AddDialog>,
     props: Option<u64>,
+    /// Ventana para ajustar el micrófono solo.
+    mic_tune: Option<ui_mic::State>,
     /// Tamaño de página a medio cambiar en Propiedades (se aplica con el botón).
     page_edit: Option<(u64, (u32, u32))>,
     settings_win: Option<(Settings, Vec<DestEdit>, u8)>,
@@ -529,6 +533,10 @@ struct Vivo {
     dragging: Option<Row>,
     /// Textos que cambiaron de tamaño: se mantiene su escala y su lugar.
     text_scale: HashMap<u64, f32>,
+    /// Fuentes a las que se les cambió la ventana: el recuadro que ocupaban.
+    swap_box: HashMap<u64, [f32; 4]>,
+    /// Ventanas abiertas, para elegir otra (se vuelve a mirar cada 2 segundos).
+    window_list: (Instant, Vec<sources::WindowInfo>),
     /// La vista previa va más lenta a propósito (WALD atrás y sin transmitir).
     preview_saving: bool,
     /// WALD está en modo eficiencia de Windows (mientras jugás sin transmitir).
@@ -1300,7 +1308,20 @@ impl Vivo {
                 continue;
             };
             let Some((w, h)) = self.source_size(&it.source) else { continue };
-            let src = it.source.clone();
+            let (src, rect) = (it.source.clone(), it.rect);
+            // Hay juegos que arrancan con una ventana de 1x1: se espera a la de verdad.
+            if matches!(src, Source::Window { .. }) && (w < 64 || h < 64) {
+                continue;
+            }
+            if let Some(old) = self.swap_box.remove(&id) {
+                if let Some(it) = self.item_mut(id) {
+                    it.rect = scene::swap_rect(old, w, h);
+                    it.vrect = it.vrect.map(|v| scene::contain(v, w, h));
+                }
+                self.pending_fit.remove(&id);
+                self.changed();
+                continue;
+            }
             let r = match src {
                 Source::Camera { .. } => {
                     let cw = 480.0;
@@ -1315,9 +1336,8 @@ impl Vivo {
                 }
                 // Un texto que cambió: queda en su lugar, con la misma escala.
                 Source::Text { .. } if self.text_scale.contains_key(&id) => {
-                    let r = it.rect;
                     let k = self.text_scale.remove(&id).unwrap_or(1.0);
-                    [r[0], r[1], w as f32 * k, h as f32 * k]
+                    [rect[0], rect[1], w as f32 * k, h as f32 * k]
                 }
                 Source::Text { .. } => {
                     let (w, h) = (w.min(BASE_W) as f32, h.min(BASE_H) as f32);
@@ -1331,6 +1351,67 @@ impl Vivo {
             self.pending_fit.remove(&id);
             self.changed();
         }
+    }
+
+    /// Las ventanas abiertas ahora.
+    fn open_windows(&mut self) -> Vec<sources::WindowInfo> {
+        if self.window_list.1.is_empty() || self.window_list.0.elapsed() > Duration::from_secs(2) {
+            self.window_list = (Instant::now(), sources::list_windows());
+        }
+        self.window_list.1.clone()
+    }
+
+    /// Lista de ventanas para elegir. Devuelve la que se tocó, si no es la que ya está.
+    fn window_choices(ui: &mut Ui, list: &[sources::WindowInfo], exe: &str, title: &str) -> Option<sources::WindowInfo> {
+        let mut pick = None;
+        for w in list {
+            let current = w.exe.eq_ignore_ascii_case(exe) && w.title == title;
+            let mut label = format!("{}   [{}]", short(&w.title, 46), w.exe);
+            if w.area == 0 {
+                label = format!("{label}  {}", tr("(minimizada)"));
+            }
+            if ui.selectable_label(current, label).clicked() {
+                if !current {
+                    pick = Some(w.clone());
+                }
+                ui.close_menu();
+            }
+        }
+        if list.is_empty() {
+            ui.label(tr("No hay otra ventana abierta"));
+        }
+        pick
+    }
+
+    /// Submenú para cambiar el juego o programa que muestra una fuente, sin borrarla.
+    fn window_menu(&mut self, ui: &mut Ui, id: u64) {
+        let Some(Source::Window { exe, title, .. }) = self.item(id).map(|i| i.source.clone()) else { return };
+        let mut pick = None;
+        ui.menu_button(tr("Cambiar juego o ventana"), |ui| {
+            let list = self.open_windows();
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| pick = Self::window_choices(ui, &list, &exe, &title));
+        });
+        if let Some(w) = pick {
+            self.swap_window(id, &w);
+        }
+    }
+
+    /// La fuente pasa a mostrar otra ventana, en el mismo lugar.
+    fn swap_window(&mut self, id: u64, w: &sources::WindowInfo) {
+        let Some(it) = self.item_mut(id) else { return };
+        let Source::Window { exe, title, .. } = &mut it.source else { return };
+        // El nombre sigue a la ventana solo si nadie lo cambió a mano.
+        let auto = it.name == short(title, 40);
+        (*exe, *title) = (w.exe.clone(), w.title.clone());
+        if auto {
+            it.name = short(&w.title, 40);
+        }
+        it.crop = [0.0; 4];
+        let rect = it.rect;
+        // Si se cambia dos veces seguidas, vale el recuadro del principio.
+        self.swap_box.entry(id).or_insert(rect);
+        self.pending_fit.insert(id);
+        self.changed();
     }
 
     // ----- Audio -----
@@ -2015,6 +2096,7 @@ impl Vivo {
                     act.push((it.id, 7, None));
                     ui.close_menu();
                 }
+                self.window_menu(ui, it.id);
                 if ui.button(tr("Renombrar")).clicked() {
                     act.push((it.id, 1, None));
                     ui.close_menu();
@@ -2292,6 +2374,7 @@ impl Vivo {
         let mut rename_done = false;
         let mut changed = false;
         let mut pick_mic: Option<(u64, String)> = None;
+        let mut tune = None;
         let mic_devices: Vec<String> = self.col.audio.iter().filter_map(|a| if let AudioKind::Mic { device } = &a.kind { Some(device.clone()) } else { None }).collect();
         let mut mic_names = std::collections::HashMap::new();
         for d in mic_devices {
@@ -2381,6 +2464,9 @@ impl Vivo {
                         })
                         .response
                         .on_hover_text(if mic_dev.is_some() { tr("Elegir micrófono, renombrar o quitar") } else { tr("Renombrar o quitar") });
+                        if Self::can_tune(a) && ui.small_button(tr("Ajustar")).on_hover_text(tr("Hablás unos segundos y WALD deja tu voz al volumen justo")).clicked() {
+                            tune = Some(a.id);
+                        }
                         if a.muted {
                             ui.label(RichText::new(tr("Silenciado")).size(12.0).strong().color(MUTED));
                         } else {
@@ -2452,6 +2538,9 @@ impl Vivo {
         if let Some(id) = remove {
             self.col.audio.retain(|a| a.id != id);
             self.changed();
+        }
+        if let Some(id) = tune {
+            self.open_mic_tune(id);
         }
         if let Some((id, device)) = pick_mic {
             self.set_mic_device(id, device);
@@ -2782,6 +2871,7 @@ impl Vivo {
                     self.props = Some(id);
                     ui.close_menu();
                 }
+                self.window_menu(ui, id);
                 if ui.button(tr("Ajustar a la pantalla")).clicked() {
                     self.fit_item(id, false);
                     ui.close_menu();
@@ -3078,6 +3168,8 @@ impl Vivo {
         let mut action = 0;
         let mut new_page = None;
         let mut video_sound = None;
+        let mut swap = None;
+        let windows = if matches!(it.source, Source::Window { .. }) { self.open_windows() } else { Vec::new() };
         let old_video = if let Source::Video { path, .. } = &it.source { Some(path.clone()) } else { None };
         let before = format!("{:?}", (&it.rect, &it.crop, &it.source, &it.name, &it.look));
         egui::Window::new(tf!("Propiedades — {}", it.name)).id(Id::new("props")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
@@ -3093,7 +3185,7 @@ impl Vivo {
                     match &mut it.source {
                         Source::Window { exe, title, cursor } => {
                             ui.label(tr("Ventana"));
-                            ui.label(format!("{}  [{exe}]", short(title, 40)));
+                            egui::ComboBox::from_id_salt("swap_window").width(330.0).selected_text(format!("{}  [{exe}]", short(title, 40))).show_ui(ui, |ui| swap = Self::window_choices(ui, &windows, exe, title));
                             ui.end_row();
                             ui.label(tr("Cursor"));
                             ui.checkbox(cursor, tr("Mostrar el cursor"));
@@ -3225,6 +3317,10 @@ impl Vivo {
                 }
             });
         });
+        if let Some(w) = swap {
+            self.swap_window(id, &w);
+            return;
+        }
         if let Some((w, h)) = new_page {
             it.resize_page(w, h);
         }
@@ -3565,6 +3661,7 @@ impl Vivo {
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.add_window(ctx);
         self.props_window(ctx);
+        self.mic_window(ctx);
         self.settings_window(ctx);
         self.summary_tick();
         self.summary_windows(ctx);
@@ -4025,6 +4122,7 @@ pub fn run(go_live: bool) -> Result<()> {
             rename: None,
             add: None,
             props: None,
+            mic_tune: None,
             page_edit: None,
             settings_win: None,
             win_base: None,
@@ -4038,6 +4136,8 @@ pub fn run(go_live: bool) -> Result<()> {
             pending_fit: HashSet::new(),
             dragging: None,
             text_scale: HashMap::new(),
+            swap_box: HashMap::new(),
+            window_list: (Instant::now(), Vec::new()),
             preview_saving: false,
             eco: false,
             dirty: None,

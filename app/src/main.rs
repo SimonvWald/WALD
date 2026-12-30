@@ -15,6 +15,7 @@ mod kick_api;
 mod notify;
 mod obs;
 mod media;
+mod mic;
 mod audio;
 mod capture;
 mod clock;

@@ -324,6 +324,22 @@ impl Item {
     }
 }
 
+/// Dónde queda una fuente a la que se le cambió la ventana: si ocupaba la pantalla, la ocupa la nueva;
+/// si estaba en un recuadro, la nueva entra entera en ese recuadro, centrada.
+pub fn swap_rect(old: [f32; 4], w: u32, h: u32) -> [f32; 4] {
+    if old[2].abs() >= BASE_W as f32 - 1.0 || old[3].abs() >= BASE_H as f32 - 1.0 {
+        return fit(w, h);
+    }
+    contain(old, w, h)
+}
+
+/// Lo más grande que entra en el recuadro `b` sin deformarse. Respeta el espejado (medidas negativas).
+pub fn contain(b: [f32; 4], w: u32, h: u32) -> [f32; 4] {
+    let k = (b[2].abs() / w.max(1) as f32).min(b[3].abs() / h.max(1) as f32);
+    let (nw, nh) = ((w as f32 * k).copysign(b[2]), (h as f32 * k).copysign(b[3]));
+    [b[0] + (b[2] - nw) / 2.0, b[1] + (b[3] - nh) / 2.0, nw, nh]
+}
+
 /// Medidas más comunes para una página: (nombre, ancho, alto).
 pub const PAGE_SIZES: [(&str, u32, u32); 3] = [("Chat", 400, 600), ("Alerta", 800, 600), ("Pantalla completa", 1920, 1080)];
 
@@ -594,6 +610,13 @@ pub struct AudioFx {
     pub gate: bool,
     #[serde(default = "gate_default")]
     pub gate_db: f32,
+    /// Ganancia del micrófono en dB, antes de los demás efectos (la elige el ajuste automático).
+    #[serde(default, rename = "ganancia_db", skip_serializing_if = "is_zero")]
+    pub gain_db: f32,
+}
+
+fn is_zero(x: &f32) -> bool {
+    *x == 0.0
 }
 
 fn gate_default() -> f32 {
@@ -602,14 +625,14 @@ fn gate_default() -> f32 {
 
 impl Default for AudioFx {
     fn default() -> Self {
-        Self { denoise: false, eq: [0.0; 5], gate: false, gate_db: gate_default() }
+        Self { denoise: false, eq: [0.0; 5], gate: false, gate_db: gate_default(), gain_db: 0.0 }
     }
 }
 
 impl AudioFx {
     /// Lo recomendado para un micrófono: sin ruido de fondo y la voz un poco más clara.
     pub fn voice() -> Self {
-        Self { denoise: true, eq: [-2.0, -1.0, 0.0, 2.5, 1.0], gate: false, gate_db: gate_default() }
+        Self { denoise: true, eq: [-2.0, -1.0, 0.0, 2.5, 1.0], gate: false, gate_db: gate_default(), gain_db: 0.0 }
     }
 }
 
@@ -893,5 +916,16 @@ mod tests {
         a.fx.gate = true;
         a.set_capture_card(true);
         assert!(a.fx.gate && a.fx.denoise);
+    }
+
+    #[test]
+    fn cambiar_de_ventana_respeta_el_lugar() {
+        // Ocupaba la pantalla: la nueva también, con barras si es más cuadrada.
+        assert_eq!(swap_rect([0.0, 0.0, 1920.0, 1080.0], 1280, 720), [0.0, 0.0, 1920.0, 1080.0]);
+        assert_eq!(swap_rect([240.0, 0.0, 1440.0, 1080.0], 2560, 1440), [0.0, 0.0, 1920.0, 1080.0]);
+        // Estaba en un recuadro: entra ahí, centrada y sin deformarse.
+        assert_eq!(swap_rect([100.0, 100.0, 800.0, 400.0], 800, 800), [300.0, 100.0, 400.0, 400.0]);
+        // Espejada: sigue espejada.
+        assert_eq!(swap_rect([900.0, 100.0, -800.0, 400.0], 800, 800), [700.0, 100.0, -400.0, 400.0]);
     }
 }
