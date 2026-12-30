@@ -2,254 +2,679 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WALD</title>
-<meta name="description" content="Programa gratis de Windows para transmitir y grabar tus partidas en varias plataformas a la vez, sin que se trabe el juego.">
-<meta property="og:title" content="WALD: streaming para cualquier PC">
-<meta property="og:description" content="Programa gratis de Windows para transmitir y grabar tus partidas en varias plataformas a la vez.">
-<meta property="og:image" content="https://simonvwald.github.io/WALD/img/interfaz.jpg">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WALD: hoy en vivo, vos</title>
+<meta name="description" content="WALD es un programa gratis y liviano para transmitir en vivo y grabar desde Windows. Kick, Twitch, YouTube y TikTok a la vez.">
+<meta property="og:title" content="WALD: hoy en vivo, vos">
+<meta property="og:description" content="Programa gratis para transmitir y grabar en Windows. Kick, Twitch, YouTube y TikTok a la vez.">
+<meta property="og:image" content="https://simonvwald.github.io/WALD/img/compartir.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ff2e7e">
 <link rel="icon" href="img/logo.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="letra/bowlby.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="letra/league.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="gata/canta.webp" as="image">
 <style>
-:root{color-scheme:dark;--top:#262d5e;--bg:#10142a;--deep:#0a0d1c;--blue:#ff7aa8;--blueh:#ff94ba;--ink:#f2f3fa;--soft:#b6bbd6;--line:#ff7aa8;--eye:#9be36a}
+@font-face{font-family:Bowlby;src:url(letra/bowlby.woff2) format("woff2");font-display:swap}
+@font-face{font-family:League;src:url(letra/league.woff2) format("woff2");font-stretch:75% 100%;font-display:swap}
+@font-face{font-family:Archivo;src:url(letra/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+:root{--negro:#150b10;--rosa:#ff2e7e;--naranja:#ff7a00;--amarillo:#ffe600;--azul:#2b35ff;--verde:#13d977;--papel:#f6f1ee;--curva:cubic-bezier(.16,1,.3,1);--aire:clamp(18px,3.2vw,56px)}
 *{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:20px;scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Barlow,system-ui,sans-serif;overflow-x:clip}
-img{max-width:100%;height:auto;display:block}
-a{color:var(--blue)}
-h1,h2,h3{margin:0;line-height:1.05;font-weight:800;font-family:"Barlow Condensed","Arial Narrow",Arial,sans-serif}
-p{margin:0}
-.wrap{max-width:1100px;margin-inline:auto;padding-inline:max(4vw,16px)}
-header{background:radial-gradient(1000px 520px at 50% 0,var(--top),transparent),var(--bg);text-align:center;padding:22px 0 clamp(40px,6vw,72px)}
-.brand{display:inline-flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink)}
-.brand img{width:52px;height:52px}
-.brand b{display:block;font:800 30px/1 "Barlow Condensed",sans-serif;letter-spacing:.03em}
-.brand span{display:block;font-size:17px;font-weight:700;text-align:left}
-nav{display:flex;justify-content:center;gap:6px 28px;flex-wrap:wrap;margin-top:14px}
-nav a{color:var(--soft);text-decoration:none;font-size:18px;padding:8px 4px;border-bottom:2px solid transparent}
-nav a:hover,nav a.on{border-color:var(--line);color:var(--ink)}
-.chips{display:flex;justify-content:center;gap:8px;margin-top:12px;flex-wrap:wrap}
-.chip{background:#232a52;border-radius:999px;padding:3px 10px;font-size:14px;font-weight:600}
-a.chip{text-decoration:none}
-a.chip.g:hover{background:#1c2b18}
-.chip.g{background:transparent;color:var(--eye);box-shadow:inset 0 0 0 1px #3b5a2a}
-h1{font-size:clamp(72px,15vw,150px);margin-top:clamp(28px,5vw,48px);letter-spacing:.02em;line-height:.95}
-.sub{font:700 clamp(24px,3.4vw,36px)/1.1 "Barlow Condensed",sans-serif;margin-top:8px}
-.rel{margin-top:14px;font-weight:700;font-size:15px;display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
-.rel svg{width:16px;height:16px}
-.dls{display:flex;justify-content:center;gap:16px;margin-top:24px;flex-wrap:wrap}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;min-width:min(240px,100%);padding:0 28px;background:var(--blue);color:#2a0715;text-decoration:none;font-size:20px;font-weight:700;border-radius:12px}
-.btn:hover{background:var(--blueh)}
-.btn svg{width:22px;height:22px}
-a:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
-.lead{margin-top:26px;font-size:clamp(17px,1.8vw,19px);display:grid;gap:12px}
-.shot{margin-top:40px;border-radius:14px;box-shadow:0 30px 80px -20px #000,0 0 0 1px #2c3462}
-section{padding:clamp(44px,6vw,80px) 0;text-align:center}
-section.alt{background:var(--deep)}
-h2{font-size:clamp(32px,4.2vw,46px)}
-h2{font-size:clamp(28px,3.6vw,38px);font-weight:700;display:inline-block}
-.rule{height:2px;background:var(--line);max-width:640px;margin:18px auto 40px}
-.feat{max-width:1000px;margin:0 auto 64px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px 48px;align-items:center;text-align:left}
-.feat:nth-child(even) img{order:2}
-.feat.solo{grid-template-columns:minmax(0,1fr);text-align:center;max-width:700px}
-@media(max-width:760px){.feat{grid-template-columns:minmax(0,1fr)}.feat:nth-child(even) img{order:0}}
-.feat img{border-radius:12px;box-shadow:0 16px 40px -12px #000,0 0 0 1px #2c3462;justify-self:center}
-.feat h3{font-size:clamp(26px,3vw,32px);margin-bottom:8px}
-.feat p{font-size:18px;color:var(--soft)}
-.feat:last-child{margin-bottom:0}
-symbol,.ic,.mk{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.st{font-size:clamp(26px,3.2vw,34px);margin-top:64px}
-.rule+.st{margin-top:0}
-.sd{color:var(--soft);margin-top:6px}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;max-width:940px;margin:28px auto 0;text-align:left}
-.card{background:#171c3a;border-radius:16px;padding:22px}
-.ch{display:flex;align-items:center;gap:14px;margin-bottom:18px}
-.ch .ic{width:52px;height:52px;flex:none;color:var(--eye);stroke-width:1.3}
-h4{margin:0;font-size:20px;line-height:1.2}
-.ch p{font-size:15px;color:var(--soft);line-height:1.35}
-.bar{display:grid;grid-template-columns:84px minmax(0,1fr) 78px;align-items:center;gap:10px;min-height:34px;color:var(--soft)}
-.bar i{height:18px;background:#5b78e0;border-radius:0 4px 4px 0;min-width:3px}
-.bar b{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.w1,.w1 b{color:var(--ink)}
-.w1 i{background:#e0608f}
-.who{display:flex;align-items:center;gap:6px;font-weight:600;font-size:16px}
-.frase{margin:24px auto 0;font-size:19px}
-.nota{max-width:940px;margin:16px auto 0;text-align:left;font-size:15px;color:var(--soft)}
-.nums{max-width:940px;margin:12px auto 0;text-align:left}
-summary{cursor:pointer;color:var(--blue);padding:8px 0}
-table{width:100%;max-width:940px;margin-inline:auto;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
-th,td{padding:12px;border-bottom:1px solid #2c3462}
-td{color:var(--soft)}
-.reparte{display:grid;grid-template-columns:auto minmax(40px,200px) auto;justify-content:center;align-items:center;margin-top:24px}
-.pc{background:#171c3a;border:3px solid #7d86b5;border-radius:14px;padding:16px 24px 10px;display:grid;justify-items:center;gap:4px;font-weight:700}
-.cables{width:100%;height:170px;fill:none;stroke:var(--blue);stroke-width:3}
-.cables path{vector-effect:non-scaling-stroke}
-.dest{display:grid;gap:12px;height:170px;grid-template-rows:repeat(3,1fr)}
-.dest span{background:#171c3a;border-radius:10px;padding:0 18px;display:flex;align-items:center;font-weight:700}
-.func{margin-top:20px;table-layout:fixed}
-.func thead th{font-size:19px;text-align:center}
-.func thead .wc{color:var(--blue)}
-.func th span{display:flex;align-items:center;gap:12px;font-weight:600}
-.func .ic{width:34px;height:34px;flex:none;color:var(--ink)}
-.func td{text-align:center;font-size:15px;line-height:1.3;vertical-align:top}
-.func thead td{border-bottom:1px solid #2c3462}
-.func .wc{background:#ff7aa814}
-.func td.wc{color:var(--ink)}
-.m{display:flex;width:34px;height:34px;margin:0 auto 6px;border-radius:50%;align-items:center;justify-content:center;background:#2a3157;color:var(--soft)}
-.mk{width:20px;height:20px;stroke-width:2.8}
-.si .m{background:var(--eye);color:#12210a}
-.mas .m{background:#ffd27a;color:#2b1c00}
-@media(max-width:700px){.cards{grid-template-columns:minmax(0,1fr)}.card{padding:18px}
-.func,.func tbody{display:block}.func thead{display:block;position:sticky;top:0;background:var(--bg);z-index:1}.func tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.dos tr{grid-template-columns:repeat(2,minmax(0,1fr))}.func thead td{display:none}.func tbody th{grid-column:1/-1;border:0;padding-bottom:4px;background:none}.func th,.func td{padding-inline:6px}
-.pc{padding:12px 14px 8px}.pc img{width:60px;height:60px}.dest span{padding:0 12px}}
-.apoyo{max-width:640px;margin:0 auto;font-size:18px;color:var(--soft)}
-.req{max-width:720px;margin:0 auto;text-align:left;display:grid;gap:10px;padding-left:22px}
-.req li{color:var(--soft)}
-.req b{color:var(--ink)}
-footer{border-top:0}
-.ojo{margin-top:14px;font-size:16px;color:var(--soft)}
-.ojo button{background:none;border:0;padding:10px 4px;color:var(--blue);font:inherit;text-decoration:underline;cursor:pointer}
-.aviso{width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:0;border-radius:18px;padding:28px;background:#171c3a;color:var(--ink);text-align:left;box-shadow:0 30px 80px -10px #000,0 0 0 1px #2c3462}
-.aviso::backdrop{background:#060813cc}
-.aviso h2{display:block;font-size:30px}
-.aviso p{margin-top:12px;color:var(--soft)}
-.aviso ol{margin:16px 0 0;padding-left:22px;display:grid;gap:8px}
-.aviso b{color:var(--ink)}
-.aviso .btn{width:100%;margin-top:22px;border:0;font-family:inherit;cursor:pointer}
-button:focus-visible{outline:3px solid var(--eye);outline-offset:3px}
-footer{background:var(--deep);color:var(--soft);font-size:15px;text-align:center;padding:28px 0;border-top:1px solid #222b62}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#cfc8c4;color:var(--negro);font:500 18px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p,ul,ol,figure{margin:0}ul,ol{padding:0;list-style:none}
+h3{font-size:21px;line-height:1.2;font-weight:800}
+a{color:inherit;text-underline-offset:.2em}
+img{display:block;max-width:100%;height:auto}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:4px solid var(--negro);outline-offset:3px;box-shadow:0 0 0 3px #fff}
+main{overflow-x:clip}
+.ancla{display:block;height:0}
+
+/* ---- un afiche: papel, tinta y el borde roto de arriba */
+.af{position:sticky;top:var(--tope,0px);isolation:isolate;overflow-x:clip;padding:clamp(70px,9vw,140px) var(--aire);background:var(--tinta)}
+.af::before{content:"";position:absolute;inset:0;z-index:-1;background:url(img/papel.webp) 50% 50%/cover;pointer-events:none}
+.af::after{content:"";position:absolute;left:0;right:0;top:-34px;height:37px;background:url(img/roto.webp) 50% 100%/2000px auto;filter:drop-shadow(0 -9px 9px #150b1066);pointer-events:none}
+.af:nth-of-type(even)::before{transform:scaleX(-1)}
+.a1::after{content:none}
+
+/* ---- letra de madera: cada renglon llena su caja, como en una imprenta de afiches */
+.mad{display:block;position:relative;height:calc(var(--h)*1.28);margin-top:calc(var(--h)*-.28);-webkit-mask:url(img/tinta.webp) 0 0/760px;mask:url(img/tinta.webp) 0 0/760px;text-transform:uppercase}
+.mad b{position:absolute;left:0;bottom:0;white-space:nowrap;font:400 var(--h)/1 Bowlby,"Arial Black",sans-serif;transform-origin:0 0}
+.mad.lista b{bottom:auto;top:0}
+
+.entrada{--c:var(--negro);display:inline-flex;align-items:stretch;border:0;padding:0;background:none;color:var(--amarillo);font:800 20px/1.1 Archivo,sans-serif;text-decoration:none;cursor:pointer;filter:drop-shadow(0 7px 8px #150b1040)}
+.entrada span{white-space:nowrap;background:var(--c);padding:21px 24px 20px 32px;-webkit-mask:radial-gradient(circle 9px at 0 50%,#0000 97%,#000);mask:radial-gradient(circle 9px at 0 50%,#0000 97%,#000)}
+.entrada i{background:var(--c);width:62px;display:grid;place-items:center;border-left:3px dashed currentColor;transform-origin:0 100%;transition:transform .45s var(--curva);-webkit-mask:radial-gradient(circle 9px at 100% 50%,#0000 97%,#000);mask:radial-gradient(circle 9px at 100% 50%,#0000 97%,#000)}
+.entrada svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:3.4}
+.entrada:hover i{transform:translate(7px,3px) rotate(7deg)}
+.entrada:active{translate:0 2px}
+
+/* ---- barra */
+.barra{position:fixed;z-index:20;inset:0 var(--aire) auto;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;font-weight:700;font-size:16px}
+.barra>*{pointer-events:auto;background:var(--negro);color:#fff}
+.marca{display:flex;align-items:center;gap:9px;padding:9px 18px 9px 10px;text-decoration:none;font:400 21px/1 Bowlby,sans-serif}
+.marca img{width:36px;height:36px}
+.barra nav{display:flex}
+.barra nav a{padding:17px 15px 15px;text-decoration:none;line-height:22px}
+.barra nav a:hover{text-decoration:underline;text-decoration-thickness:3px}
+.barra nav a.baja{color:var(--amarillo);font-weight:800;border-left:3px dashed var(--amarillo);padding-left:18px;padding-right:20px}
+.barra :focus-visible{outline-color:#fff;outline-offset:-5px;box-shadow:none}
+
+/* ---- 1: hoy en vivo, vos */
+.a1{--tinta:linear-gradient(#ff2e7e,#ff5148 34%,#ff7a00 58%,#ffd000 88%,#ffe600);height:100vh;height:100svh;min-height:600px;max-height:1300px;padding:84px var(--aire) 0;display:flex;flex-direction:column;overflow:clip}
+.a1 .uno{--h:min(9.6vw,17svh)}
+.a1 .dos{--h:min(27vw,43svh);width:64%;margin-top:calc(2.4svh - var(--h)*.28)}
+.a1 .gata{position:absolute;right:calc(var(--aire)*-.2);bottom:-1.5svh;height:min(86svh,58vw);aspect-ratio:var(--p)}
+.a1 .pie{display:grid;grid-template-columns:minmax(0,27em) auto;gap:14px 34px;align-items:center;justify-content:start;width:64%;margin:auto 0;padding-bottom:36px}
+.a1 .pie p{font-size:clamp(17px,1.35vw,22px);line-height:1.38;font-weight:600}
+.nick{grid-column:1/-1;display:flex;align-items:baseline;gap:10px;font-weight:700;width:min(430px,100%)}
+.nick input{all:unset;box-sizing:border-box;flex:1;border-bottom:3px solid var(--negro);padding:2px 4px;font-weight:800;font-size:20px}
+.nick input::placeholder{color:#150b10a8;font-weight:600}
+.nick input:focus{background:#ffffff70}
+canvas.gata{display:block}
+
+/* ---- 2: cuatro escenarios */
+.a2{--tinta:var(--azul);color:#fff}
+.a2 :focus-visible{outline-color:#fff;box-shadow:none}
+.a2 .t1{--h:min(12vw,190px)}
+.a2 .t2{--h:min(17vw,270px);color:var(--amarillo);margin-top:calc(clamp(12px,1.7vw,30px) - var(--h)*.28)}
+.escena{display:grid;grid-template-columns:repeat(12,1fr);margin-top:clamp(30px,4vw,70px);align-items:end}
+.pegada{position:relative;box-shadow:0 26px 40px -18px #0009}
+.pegada img{width:100%}
+.pegada::before,.pegada::after{content:"";position:absolute;width:clamp(70px,9vw,150px);height:clamp(22px,2.5vw,40px);background:#fff6d6c9;top:calc(clamp(22px,2.5vw,40px)*-.5);left:-3%;transform:rotate(-24deg);z-index:1;box-shadow:0 2px 4px #0003}
+.pegada::after{left:auto;right:-3%;transform:rotate(21deg)}
+.escena .pegada{grid-area:1/4/2/13}
+.tiras{grid-area:1/1/2/5;display:grid;gap:clamp(8px,.9vw,14px);z-index:2;margin-bottom:-4.5vw}
+.tiras li{background:var(--f);color:var(--c,#150b10);padding:clamp(12px,1.25vw,22px) clamp(14px,1.5vw,26px);box-shadow:0 9px 14px -6px #000a;rotate:var(--g)}
+.tiras .mad{--h:clamp(38px,4.3vw,76px)}
+.a2 .dicho{max-width:31em;margin-left:34%;font-size:clamp(19px,1.7vw,27px);line-height:1.36;font-weight:600;margin-top:clamp(46px,6vw,90px)}
+
+/* ---- 3: la pelea */
+.a3{--tinta:var(--amarillo);padding-top:clamp(70px,6.2vw,100px)}
+.a3 .t{--h:min(11.5vw,17svh,200px)}
+.a3 .t+.t{margin-top:calc(clamp(12px,1.7vw,30px) - var(--h)*.28)}
+.a3 .t em{font-style:normal}
+.balanza{display:flex;align-items:flex-end;justify-content:space-between;gap:2.4vw;--l:min(36vw,48svh,600px);margin-top:clamp(10px,2vw,30px)}
+.balanza .gata{width:min(36vw,47svh,560px);aspect-ratio:var(--p);margin-bottom:-6px;flex:none}
+.pesa{background:var(--negro);color:#fff;flex:none;width:calc(var(--l)*var(--k));height:calc(var(--l)*var(--k));position:relative;-webkit-mask:url(img/tinta.webp) 0 0/760px;mask:url(img/tinta.webp) 0 0/760px}
+.pesa.w{background:var(--rosa)}
+.kilos{display:grid;font-weight:800;font-size:clamp(17px,1.4vw,22px);line-height:1.2;align-self:flex-end}
+.kilos b{font:400 clamp(34px,4.4vw,74px)/1 League,sans-serif;white-space:nowrap}
+.pesa .kilos{position:absolute;left:7%;bottom:6%}
+.pesa .kilos b{font-size:clamp(56px,11vw,176px);line-height:.86}
+.piso{height:14px;background:var(--negro);margin:0 calc(var(--aire)*-1);-webkit-mask:url(img/tinta.webp) 0 0/760px;mask:url(img/tinta.webp) 0 0/760px}
+.rounds{display:grid;gap:clamp(34px,3.6vw,60px);margin-top:clamp(50px,6vw,100px)}
+.round{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,9fr);gap:12px 3vw;align-items:center}
+.round h3{font-size:clamp(20px,1.9vw,30px)}
+.vs{display:grid;gap:8px}
+.vs div{display:flex;align-items:center;gap:16px}
+.vs i{height:clamp(38px,4vw,64px);width:calc((100% - 210px)*var(--v));background:var(--negro);transform-origin:0 50%;-webkit-mask:url(img/tinta.webp) 0 0/760px;mask:url(img/tinta.webp) 0 0/760px}
+.vs .w i{background:var(--rosa)}
+.vs b{font:400 clamp(28px,3vw,50px)/1 League,sans-serif;white-space:nowrap}
+.vs small{font-size:17px;font-weight:700}
+details summary{cursor:pointer;font-weight:800;padding:12px 0;width:fit-content}
+.nota{font-size:16px;max-width:75ch}
+.a3 details{margin-top:clamp(36px,4vw,60px)}
+
+/* ---- 4: el programa */
+.a4{--tinta:linear-gradient(#13d977,#8fe83c 46%,#ffe600)}
+.a4 .t{--h:min(11.4vw,180px)}
+.a4 .t+.t{margin-top:calc(clamp(12px,1.6vw,28px) - var(--h)*.28)}
+.mesa{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:4vw;margin-top:clamp(40px,5vw,84px);align-items:start}
+.partes button{all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:block;padding:16px 0 15px;border-top:4px solid var(--negro)}
+.partes li:last-child button{border-bottom:4px solid var(--negro)}
+.partes button:focus-visible{outline:4px solid var(--negro);outline-offset:-2px}
+.partes b{display:block;font:400 clamp(34px,3.3vw,58px)/.98 League,sans-serif;text-transform:uppercase;transition:translate .5s var(--curva)}
+.partes button:hover b{translate:10px 0}
+.partes span{display:grid;grid-template-rows:0fr;transition:grid-template-rows .55s var(--curva)}
+.partes span i{overflow:hidden;font-style:normal;line-height:1.42;font-weight:600;max-width:27em}
+.partes [aria-pressed=true] span{grid-template-rows:1fr}
+.partes [aria-pressed=true] i{padding-top:7px}
+.lente{overflow:hidden;aspect-ratio:1904/1164;background:#33111f}
+.lente img{width:100%;height:100%;transform-origin:0 0;transition:transform 1.05s var(--curva)}
+
+/* ---- 5: tu afiche */
+.a5{--tinta:linear-gradient(#ff2e7e,#ff6f9f)}
+.taller{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:6vw;align-items:start}
+.a5 .t{--h:min(9.6vw,150px)}
+.a5 .t+.t{margin-top:calc(clamp(10px,1.4vw,24px) - var(--h)*.28)}
+.a5 .dicho{margin-top:26px;font-size:clamp(18px,1.4vw,22px);font-weight:600;max-width:30em}
+.ficha{display:grid;grid-template-columns:repeat(6,1fr);gap:20px 18px;margin-top:30px;max-width:640px}
+.ficha label,.ficha fieldset{grid-column:span 2;display:grid;gap:5px;font-weight:800;border:0;padding:0;margin:0}
+.ficha .todo{grid-column:1/-1}.ficha .medio{grid-column:span 3}
+.ficha legend{padding:0;font-weight:800;margin-bottom:6px}
+.ficha input:not([type=checkbox],[type=radio]),.ficha select{border:3px solid var(--negro);background:#fff;border-radius:0;height:52px;padding:0 13px;width:100%;font-weight:700}
+.ops{display:flex;flex-wrap:wrap;gap:9px}
+.ops label{display:block;position:relative}
+.ops input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.ops span{display:block;border:3px solid var(--negro);padding:9px 15px;background:#ffffff40;line-height:22px}
+.ops input:checked+span{background:var(--negro);color:#fff}
+.ops input:focus-visible+span{outline:4px solid var(--negro);outline-offset:3px}
+.ops .muestra{width:66px;height:46px;padding:0;background:var(--m)}
+.ops input:checked+.muestra{background:var(--m);box-shadow:0 0 0 3px #fff,0 0 0 7px var(--negro)}
+.hoja{position:sticky;top:calc(50svh - min(36svh,390px) + 14px);margin-top:20px;width:min(100%,440px,72svh*.5625);margin-inline:auto;rotate:1.6deg}
+.hoja canvas{display:block;width:100%;height:auto;aspect-ratio:9/16;box-shadow:0 30px 44px -18px #5c0028}
+
+/* ---- 6: tambien tocan */
+.a6{--tinta:var(--negro);color:var(--amarillo)}
+.a6::before{opacity:.75}
+.a6 :focus-visible{outline-color:#fff;box-shadow:none}
+.a6 .t{--h:min(13vw,210px);color:var(--rosa)}
+.grilla{display:grid;gap:clamp(10px,1.1vw,20px);margin-top:clamp(40px,5vw,80px);text-align:center;text-transform:uppercase;font-family:League,sans-serif}
+.grilla div{display:flex;justify-content:center;align-items:center;white-space:nowrap;font-size:var(--s,5vw);gap:.32em}
+.grilla div button+button::before{content:"";display:inline-block;width:.2em;height:.2em;background:var(--rosa);rotate:45deg;margin-right:.34em;vertical-align:.24em}
+.grilla button{all:unset;cursor:pointer;line-height:1.02;transition:color .2s}
+.grilla button:hover,.grilla [aria-pressed=true]{color:#fff}
+.grilla [aria-pressed=true]{text-decoration:underline;text-decoration-thickness:.07em;text-underline-offset:.1em}
+.grilla button:focus-visible{outline:4px solid #fff;outline-offset:4px}
+.cuenta{min-height:4.6em;margin:clamp(30px,3.6vw,56px) auto 0;max-width:33em;text-align:center;color:#fff;font-size:clamp(19px,1.6vw,25px);line-height:1.38;font-weight:600}
+
+/* ---- 7: la puerta */
+.a7{--tinta:var(--papel)}
+.a7::before{opacity:.5}
+.a7 .t{--h:min(9.4vw,150px)}
+.tabla{margin-top:clamp(30px,3.4vw,54px);overflow-x:auto}
+table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+th,td{padding:15px 18px 14px 0;border-bottom:3px solid var(--negro);vertical-align:top}
+thead th{font:400 clamp(26px,2.6vw,42px)/1 League,sans-serif;text-transform:uppercase}
+thead th.w{color:#d3004f}
+tbody th{font-weight:800}
+td.w{font-weight:800;color:#b80045}
+.puerta{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:50px 6vw;margin-top:clamp(90px,10vw,170px);align-items:start}
+.puerta .t{--h:min(7.4vw,116px)}
+.puerta .t+.t{margin-top:calc(clamp(9px,1.1vw,18px) - var(--h)*.28)}
+.faq details{border-top:4px solid var(--negro)}
+.faq details:last-child{border-bottom:4px solid var(--negro)}
+.faq summary{width:auto;font-size:clamp(20px,1.65vw,26px);line-height:1.25;padding:18px 44px 17px 0;list-style:none;position:relative}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";position:absolute;right:8px;top:50%;width:13px;height:13px;border:solid currentColor;border-width:0 4px 4px 0;transform:translateY(-70%) rotate(45deg);transition:transform .4s var(--curva)}
+.faq details[open] summary::after{transform:translateY(-25%) rotate(225deg)}
+.faq details p{padding-bottom:20px;max-width:60ch}
+.gente{display:grid;grid-template-columns:1fr 1fr;gap:50px 6vw;margin-top:clamp(80px,9vw,150px)}
+.gente h3{font:400 clamp(38px,4.4vw,74px)/.96 League,sans-serif;text-transform:uppercase}
+.gente p{margin-top:14px;max-width:34em}
+.filas{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.sello{display:inline-block;border:3px solid var(--negro);padding:12px 19px;font-weight:800;text-decoration:none;transition:background .2s,color .2s}
+.sello:hover{background:var(--negro);color:#fff}
+
+/* ---- el final de plastilina */
+.fin{position:relative;z-index:1;background:#f3bcc8;height:340vh;text-align:center}
+.fin::after{content:"";position:absolute;left:0;right:0;top:-34px;height:37px;background:url(img/roto.webp) 50% 100%/2000px auto;filter:drop-shadow(0 -9px 9px #150b1066);pointer-events:none}
+#descargar{position:absolute;bottom:0;height:100vh;height:100svh;width:1px;scroll-margin-top:-2px}
+.cierre{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden;isolation:isolate}
+.cierre>.mesita{position:absolute;inset:0;z-index:-1;width:100%;height:100%;object-fit:cover;object-position:50% 100%;-webkit-mask:linear-gradient(#0000,#000 34%);mask:linear-gradient(#0000,#000 34%)}
+/* todo se mide en --u: una unidad del modelo de Blender. Las letras miden 3 de alto y la palabra 15,25 de ancho */
+.letras{--u:min(5.75vw,11.4svh);position:absolute;left:50%;bottom:8.5svh;width:calc(15.25*var(--u));height:0;margin-left:calc(-7.625*var(--u))}
+.letra,.gatita{position:absolute;bottom:0;left:calc(var(--x)*var(--u));user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:pan-y}
+.letra{width:calc(var(--a)*var(--u));height:calc(3*var(--u))}
+.letra::before{content:"";position:absolute;left:-3%;right:-7%;bottom:calc(-.36*var(--u));height:calc(.8*var(--u));border-radius:50%;background:url(fin/sombra.webp) 0 0/100% 100%;will-change:transform,opacity;opacity:var(--s,1);transform:scale(calc(.7 + .3*var(--s,1)),1)}
+.letra b,.gatita b{position:absolute;inset:0;display:block;transform-origin:50% 100%;will-change:transform;cursor:pointer}
+.letra :is(img,canvas){position:absolute;max-width:none;left:calc(-.3*var(--u));bottom:calc(-.45*var(--u));width:calc((var(--a) + .6)*var(--u));height:auto;pointer-events:none}
+.gatita{--g:calc(.92*var(--u));bottom:calc(.9*var(--u));width:calc(1.7*var(--g));height:calc(2.8*var(--g));z-index:1}
+.gatita :is(img,canvas){position:absolute;max-width:none;left:calc(-.95*var(--g));bottom:calc(-.35*var(--g));width:calc(3.6*var(--g));height:calc(3.7*var(--g));pointer-events:none}
+.chispa{position:fixed;z-index:30;left:0;top:0;width:38px;height:38px;margin:-19px;fill:var(--fuerte);pointer-events:none}
+.gatita::after{content:none}
+@media(max-width:860px){.letras{--u:6.15vw;bottom:11svh}.letras .gatita{--g:min(17vw,8.6svh);--x:5.05!important;bottom:calc(2.93*var(--u))}}
+
+.fin .dichos{position:absolute;inset:clamp(78px,10svh,120px) 4vw auto;z-index:2}
+.fin .mad{--h:min(6.2vw,9.6svh);width:min(1000px,88vw);margin-inline:auto}
+.fin p{margin-top:12px;font-size:18px;font-weight:600}
+.fin .entrada{margin-top:clamp(16px,2.6svh,30px);font-size:22px}
+footer{position:relative;z-index:1;background:var(--negro);color:#e9d9df;padding:34px var(--aire);font-size:16px}
+dialog{border:0;padding:34px;max-width:min(560px,calc(100vw - 32px));background:#fff;color:var(--negro);font-size:17px}
+dialog::backdrop{background:#150b10c4}
+dialog h2{font:400 38px/1 League,sans-serif;text-transform:uppercase}
+dialog p,dialog ol{margin-top:14px}
+dialog ol{padding-left:22px;list-style:decimal}
+dialog .entrada{margin-top:22px}
+.lnk{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:.2em;font-weight:800}
+.lnk:focus-visible{outline:4px solid var(--negro);outline-offset:3px}
+
+.se-mueve .quedate{height:230vh}
+.se-mueve .a1 .dos{transform-origin:0 0}
+/* ---- la imprenta: al abrir, cada renglon se estampa */
+.con-js .a1 .mad{animation:estampa .34s steps(3) both}.con-js .a1 .dos{animation-delay:.16s}
+.con-js .a1 .gata{animation:pega .5s var(--curva) .34s both}
+@keyframes estampa{from{opacity:0;scale:1.07}}
+@keyframes pega{from{opacity:0;translate:0 9%;rotate:3deg}}
+
+@media(min-width:861px){.se-mueve .af{will-change:transform}}
+@media(max-width:1100px){.barra nav a:not(.baja){display:none}.barra nav a.baja{border:0}}
+@media(max-width:860px){
+ body{font-size:17px}
+ .marca{font-size:18px;padding:7px 14px 7px 8px}.marca img{width:32px;height:32px}.barra nav a{padding:13px 14px 11px}
+ .a1{padding-top:70px;height:auto;min-height:100svh;max-height:none}
+ .a1 .uno{--h:min(17.5vw,12svh)}.a1 .dos{--h:min(48vw,27svh);width:100%}
+ .a1 .pie{width:100%;grid-template-columns:minmax(0,1fr);margin:22px 0 0;gap:16px;z-index:2;justify-items:start}
+ .a1 .gata{position:relative;align-self:flex-end;height:auto;width:min(82vw,46svh);margin:auto -3vw -2svh 0;right:auto;bottom:auto}
+ .nick{order:3}
+ .a2 .dicho{margin-left:0}.escena{display:block}.tiras{margin:-7vw 0 0 14%}.tiras .mad{--h:13vw}.escena .pegada{margin-right:-6vw}
+ .balanza{flex-wrap:wrap;--l:62vw;gap:14px}.balanza .gata{width:56vw}.a3 .t{--h:17vw}.balanza .pesa:not(.w){margin-left:auto}
+ .round{grid-template-columns:minmax(0,1fr)}.vs i{width:calc((100% - 165px)*var(--v))}
+ .mesa,.taller,.puerta,.gente{grid-template-columns:minmax(0,1fr)}
+ .mesa .pegada{order:-1}
+ .a5 .t{--h:17vw}.puerta .t{--h:14vw}
+ .ficha{grid-template-columns:repeat(2,1fr)}.ficha label{grid-column:span 1}.ficha :is(.todo,.medio,.juego){grid-column:1/-1}.ops label{grid-column:auto}
+ .grilla .suelta{flex-wrap:wrap;gap:10px}.grilla .suelta button{width:100%}.grilla .suelta button::before{display:none!important}
+ .hoja{width:min(84%,360px)}
+ table{table-layout:fixed}th,td{padding:12px 8px 11px 0;font-size:14.5px;line-height:1.3;overflow-wrap:break-word}thead td{width:29%}thead th{font-size:22px}thead th:last-child{width:28%}
+ .fin .mad{--h:12.5vw}.fin p{font-size:16px}.fin .entrada{font-size:19px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 6V2.5M15 6V2.5M9 21.5V18M15 21.5V18M6 9H2.5M6 15H2.5M21.5 9H18M21.5 15H18"/></symbol><symbol id="i-ram" viewBox="0 0 24 24"><path d="M2.5 7h19v10h-4l-1-1.5h-9L6.500 17h-4z"/><path d="M6.500 10v3M10.200 10v3M13.800 10v3M17.500 10v3"/></symbol><symbol id="i-gpu" viewBox="0 0 24 24"><path d="M2.500 4v16M2.500 7h19v9h-19"/><circle cx="9" cy="11.500" r="2.700"/><circle cx="16.500" cy="11.500" r="2.700"/><path d="M6 16v3h7v-3"/></symbol><symbol id="i-disk" viewBox="0 0 24 24"><path d="M4 13 6.500 5h11L20 13"/><rect x="3" y="13" width="18" height="6.500" rx="1.500"/><path d="M7 16.300h5M17 16.300h.1"/></symbol><symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 8.800c-.6-1-1.700-1.500-3-1.500-1.800 0-3 .9-3 2.200 0 3.200 6 1.600 6 4.900 0 1.400-1.300 2.300-3 2.300-1.500 0-2.700-.6-3.200-1.700M12 5.500v1.800M12 16.700v1.800"/></symbol><symbol id="i-multi" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.500"/><circle cx="19" cy="5" r="2.500"/><circle cx="19" cy="12" r="2.500"/><circle cx="19" cy="19" r="2.500"/><path d="M7.500 12h9M7.200 10.800l9.500-4.700M7.200 13.200l9.500 4.700"/></symbol><symbol id="i-vert" viewBox="0 0 24 24"><rect x="7" y="2.500" width="10" height="19" rx="2.500"/><path d="M10.800 18.500h2.400M10.500 9l4 2.300-4 2.300z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15z"/><path d="M10 20.500h4M12 5V3"/></symbol><symbol id="i-green" viewBox="0 0 24 24"><rect x="2.500" y="3.500" width="19" height="17" rx="2"/><circle cx="12" cy="10.500" r="2.800"/><path d="M6.500 20.500c.5-3.600 2.600-5.500 5.500-5.500s5 1.900 5.500 5.500"/></symbol><symbol id="i-cam" viewBox="0 0 24 24"><circle cx="12" cy="10" r="6.500"/><circle cx="12" cy="10" r="2.300"/><path d="M8 20.500h8M12 16.500v4"/></symbol><symbol id="i-plug" viewBox="0 0 24 24"><path d="M4 8h4.500a2.300 2.300 0 1 1 4.500 0H17v4.500a2.300 2.300 0 1 1 0 4.500V20H4z"/></symbol><symbol id="i-pc" viewBox="0 0 24 24"><rect x="2.500" y="4" width="19" height="12.500" rx="2"/><path d="M8.500 20.500h7M12 16.500v4"/></symbol><symbol id="i-si" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol><symbol id="i-no" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></symbol><symbol id="i-mas" viewBox="0 0 24 24"><path d="M12 5.500v13M5.500 12h13"/></symbol></svg>
-<header id="inicio">
-  <div class="wrap">
-    <a class="brand" href="#inicio"><img src="img/logo.png" alt=""><div><b>WALD</b><span>Streaming para cualquier PC</span></div></a>
-    <nav><a class="on" href="#inicio">Inicio</a><a href="#descargar">Descargar</a><a href="#funciones">Funciones</a><a href="#comparacion">Comparación</a><a href="#ayuda">Ayuda</a><a href="#fallas">Fallas</a></nav>
-    <div class="chips"><span class="chip">Gratis</span><span class="chip">Sin publicidad</span><a class="chip g" href="#apoyar">Apoyar el proyecto</a></div>
-    <h1>WALD</h1>
-    <p class="sub">Streameá tus partidas sin que se trabe el juego</p>
-    <div class="rel">Última versión
-      <svg viewBox="0 0 16 16" aria-label="Windows"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>
-      1.0.15 · 29 de diciembre</div>
-    <div class="dls" id="descargar">
-      <a class="btn" id="bajar" href="https://github.com/SimonvWald/WALD/releases/latest/download/WALD-Instalar.msi"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 2.2 6.5 1.3v6.3H0zM7.3 1.2 16 0v7.6H7.3zM0 8.4h6.5v6.3L0 13.8zM7.3 8.4H16V16l-8.7-1.2z"/></svg>Windows</a>
-    </div>
-    <p class="ojo">Windows puede mostrar un aviso al instalarlo. <button type="button" id="porque">Por qué y qué hacer</button></p>
-    <p id="bajadas" hidden style="margin-top:14px;font-weight:700;color:var(--soft)"></p>
-    <div class="lead">
-      <p>Programa gratis para transmitir y grabar desde Windows.</p>
-      <p>Descargalo y salí en vivo a Kick y a tus otras plataformas a la vez, en minutos.</p>
-    </div>
-    <img class="shot" src="img/interfaz.jpg" width="1344" height="821" alt="La ventana de WALD: arriba la vista previa con una partida de Teamfight Tactics en vivo; abajo escenas, fuentes, mezclador de audio y el botón Salir en vivo.">
-  </div>
+<header class="barra">
+  <a class="marca" href="#inicio"><img src="img/logo.png" alt="" width="36" height="36">WALD</a>
+  <nav aria-label="Principal"><a href="#pelea">Cuánto usa</a><a href="#pasos">Cómo se usa</a><a href="#afiche">Tu afiche</a><a href="#ayuda">Ayuda</a><a class="baja" href="#descargar">Descargar gratis</a></nav>
 </header>
 
-<section id="funciones" class="alt"><div class="wrap">
-  <h2>Funciones</h2>
-  <div class="rule"></div>
-  <div id="feats">
-  <div class="feat"><img src="img/interfaz-valorant.jpg" width="1522" height="921" alt=""><div><h3>Varias plataformas a la vez</h3><p>Transmisión a varias plataformas a la vez: Kick, Twitch, YouTube o cualquier servidor RTMP, desde una sola PC y con una sola codificación.</p></div></div>
-  <div class="feat"><img src="img/partida.jpg" width="1920" height="1080" alt=""><div><h3>Tu partida y tus clips</h3><p>Captura del juego en alta calidad. Con un botón guardás los últimos 30 segundos como clip, en horizontal y en vertical, listo para TikTok o Shorts.</p></div></div>
-  <div class="feat"><img src="img/mezclador.jpg" width="431" height="292" alt=""><div><h3>Audio por programa</h3><p>Mezclador de audio con el sonido de cada programa por separado, supresor de ruido y compuerta para el micrófono. Si querés, graba cada audio en su propia pista para editar.</p></div></div>
-  <div class="feat"><img src="img/escenas-valorant.jpg" width="735" height="290" alt=""><div><h3>Escenas fáciles de armar</h3><p>Escenas y fuentes fáciles de armar: juego, cámara (con brillo, color y pantalla verde), fotos, GIF, videos con sonido, textos, carteles, contadores y cuenta regresiva. Se ordenan arrastrándolas. Abrís Valorant y puede cambiar de escena solo.</p></div></div>
-  <div class="feat"><img src="img/controles.jpg" width="259" height="292" alt=""><div><h3>Todo a un botón</h3><p>Controles simples: salir en vivo, grabar y guardar clip. Te avisa si el stream se traba y te sugiere la calidad que da tu PC.</p></div></div>
-  <div class="feat solo"><p>Además: cámara virtual para usar tu escena en Discord o Zoom, alertas de Kick con tu GIF y tu música, temas, plugins, importar escenas de OBS o Streamlabs, y la app en español, inglés, ruso y chino.</p></div>
+<main>
+<i class="ancla" id="inicio"></i>
+<section class="af a1">
+  <h1><span class="mad uno"><b>Hoy en vivo</b></span> <span class="mad dos"><b id="vos">Vos</b></span></h1>
+  <div class="pie">
+    <p>WALD es un programa gratis para transmitir y grabar en Windows. Gasta poco, así tu compu se ocupa del juego.</p>
+    <a class="entrada" href="#descargar"><span>Descargar gratis</span><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v14M5 11l7 7 7-7"/></svg></i></a>
+    <label class="nick">Tu nick <input class="campo-nick" maxlength="16" autocomplete="off" spellcheck="false" placeholder="escribilo y mirá el afiche"></label>
+  </div>
+  <canvas class="gata" data-de="canta" role="img" aria-label="Una gata de plastilina blanca y negra, con auriculares, canta en un micrófono con la pata en alto."></canvas>
+</section>
+
+<i class="ancla" id="escenarios"></i>
+<section class="af a2">
+  <h2><span class="mad t1"><b>Cuatro escenarios</b></span> <span class="mad t2"><b>a la vez</b></span></h2>
+  <div class="escena">
+    <figure class="pegada"><img src="img/wald-vivo.webp" width="1904" height="1164" loading="lazy" alt="La ventana de WALD en vivo en Kick, Twitch, YouTube y TikTok, con el juego en horizontal y en vertical."></figure>
+    <ul class="tiras" aria-label="Plataformas">
+      <li style="--f:#53fc18;--g:-1.6deg"><span class="mad"><b>Kick</b></span></li>
+      <li style="--f:#9146ff;--c:#fff;--g:1.1deg"><span class="mad"><b>Twitch</b></span></li>
+      <li style="--f:#ff0033;--c:#fff;--g:-.7deg"><span class="mad"><b>YouTube</b></span></li>
+      <li style="--f:#fff;--g:1.7deg"><span class="mad"><b>TikTok</b></span></li>
+    </ul>
+  </div>
+  <p class="dicho">WALD arma el video una sola vez y lo manda a todas, acostado y parado. Con una plataforma usa 9,9&nbsp;% de un núcleo. Con tres, 11,6&nbsp;%.</p>
+</section>
+
+<i class="ancla" id="pelea"></i>
+<section class="af a3">
+  <h2><span class="mad t"><b>Peso pluma</b></span> <span class="mad t"><b>vs. peso pesado</b></span></h2>
+  <div class="balanza">
+    <canvas class="gata" data-de="boxea" role="img" aria-label="La gata de plastilina, con guantes de box, le tira una piña a un bloque negro mucho más grande que ella."></canvas>
+    <div style="display:grid;gap:14px"><p class="kilos">WALD ocupa <b>8,3&nbsp;MB</b></p><i class="pesa w" style="--k:.119"></i></div>
+    <div class="pesa" style="--k:1"><p class="kilos">OBS ocupa <b>588&nbsp;MB</b></p></div>
+  </div>
+  <div class="piso"></div>
+  <div class="rounds">
+    <div class="round"><h3>Procesador, de un núcleo</h3><div class="vs"><div class="w"><i style="--v:.556"></i><b>9,9&nbsp;%</b><small>WALD</small></div><div><i style="--v:1"></i><b>17,8&nbsp;%</b><small>OBS</small></div></div></div>
+    <div class="round"><h3>Memoria RAM</h3><div class="vs"><div class="w"><i style="--v:.607"></i><b>122&nbsp;MB</b><small>WALD</small></div><div><i style="--v:1"></i><b>201&nbsp;MB</b><small>OBS</small></div></div></div>
+    <div class="round"><h3>Placa, la parte que arma el video</h3><div class="vs"><div class="w"><i style="--v:.564"></i><b>31&nbsp;%</b><small>WALD</small></div><div><i style="--v:1"></i><b>55&nbsp;%</b><small>OBS</small></div></div></div>
+  </div>
+<details><summary>Cómo lo medimos</summary>
+    <p class="nota">Lo medimos nosotros el 18 de diciembre de 2026 con WALD 1.0.1 y OBS Studio 33.0.3, en una sola PC: Ryzen 5 2400G, Radeon RX 580, 16 GB de RAM y Windows 11. Cada uno transmitió dos veces, un minuto cada vez: pantalla en 1080p a 30 cuadros, 6000 kbps, micrófono y sonido del escritorio. Los números son el promedio. Entre una vuelta y otra, la RAM de OBS fue de 172 a 230 MB y la de WALD de 116 a 128 MB. En otra PC cambian. <a href="datos/medicion-2026-12-18.json">Ver los datos</a>.</p>
+    <p class="nota" id="partida-real" style="margin-top:16px">También medimos un directo real de 70 minutos en Kick jugando al TFT, con WALD 1.0.3 a 720p y 30 cuadros: usó 20 % de un núcleo y 180 MB de RAM. La conexión se atrasó 14 veces y WALD salteó cuadros para seguir transmitiendo. <a href="datos/directo-2026-12-25.csv">Ver los datos</a>.</p>
+  </details>
+</section>
+
+<i class="ancla" id="pasos"></i>
+<section class="af a4">
+  <h2><span class="mad t"><b>Tu primer vivo</b></span> <span class="mad t"><b>en cuatro pasos</b></span></h2>
+  <div class="mesa">
+    <ol class="partes">
+      <li><button type="button" aria-pressed="true" data-z=".2 .565 2.3"><b>Agregá tu juego</b><span><i>Tocás el más, elegís la ventana y ya lo ves en la vista previa.</i></span></button></li>
+      <li><button type="button" aria-pressed="false" data-z=".465 .615 2.6"><b>Acomodá los sonidos</b><span><i>El juego, Discord y tu voz van por separado. El micrófono se ajusta solo escuchándote hablar.</i></span></button></li>
+      <li><button type="button" aria-pressed="false" data-z=".615 .255 2.6"><b>Pegá tus claves</b><span><i>Una por plataforma, una sola vez. Quedan guardadas en tu compu.</i></span></button></li>
+      <li><button type="button" aria-pressed="false" data-z=".615 .615 2.6"><b>Salí en vivo</b><span><i>Y si pasa algo bueno, guardás los últimos 30 segundos como clip.</i></span></button></li>
+    </ol>
+    <figure class="pegada"><div class="lente"><img src="img/wald-listo.webp" width="1904" height="1164" loading="lazy" alt="La ventana de WALD, con la parte del paso elegido agrandada."></div></figure>
+  </div>
+</section>
+
+<div class="quedate"></div>
+
+<i class="ancla" id="afiche"></i>
+<section class="af a5"><div class="taller">
+  <div>
+    <h2><span class="mad t"><b>Anunciá</b></span> <span class="mad t"><b>tu próximo vivo</b></span></h2>
+    <p class="dicho">Completalo y bajalo en tamaño historia, listo para Instagram, WhatsApp o Discord.</p>
+    <form class="ficha" id="ficha">
+      <label class="todo">Tu nick<input class="campo-nick" name="nick" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Vos"></label>
+      <label>Día<select name="dia"><option>Hoy</option><option>Mañana</option><option>Lunes</option><option>Martes</option><option>Miércoles</option><option>Jueves</option><option>Viernes</option><option>Sábado</option><option>Domingo</option></select></label>
+      <label>Hora<input type="time" name="hora" value="21:00" required></label>
+      <label class="juego">Juego<input name="juego" maxlength="22" autocomplete="off" placeholder="TFT"></label>
+      <fieldset class="todo"><legend>Dónde</legend><div class="ops">
+        <label><input type="checkbox" name="red" value="Kick" checked><span>Kick</span></label><label><input type="checkbox" name="red" value="Twitch"><span>Twitch</span></label><label><input type="checkbox" name="red" value="YouTube"><span>YouTube</span></label><label><input type="checkbox" name="red" value="TikTok"><span>TikTok</span></label></div></fieldset>
+      <fieldset class="medio"><legend>La gata</legend><div class="ops">
+        <label><input type="radio" name="gata" value="canta" checked><span>Canta</span></label><label><input type="radio" name="gata" value="juega"><span>Juega</span></label><label><input type="radio" name="gata" value="boxea"><span>Pelea</span></label></div></fieldset>
+      <fieldset class="medio"><legend>La tinta</legend><div class="ops">
+        <label><input type="radio" name="tinta" value="0" checked aria-label="Rosa, naranja y amarillo"><span class="muestra" style="--m:linear-gradient(#ff2e7e,#ff7a00,#ffe600)"></span></label><label><input type="radio" name="tinta" value="1" aria-label="Verde y amarillo"><span class="muestra" style="--m:linear-gradient(#13d977,#ffe600)"></span></label><label><input type="radio" name="tinta" value="2" aria-label="Azul y rosa"><span class="muestra" style="--m:linear-gradient(#5b8cff,#ff7ab8)"></span></label></div></fieldset>
+      <div class="todo"><button class="entrada" type="submit"><span>Bajar mi afiche</span><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v14M5 11l7 7 7-7"/></svg></i></button></div>
+    </form>
+  </div>
+  <figure class="hoja pegada"><canvas id="hoja" width="1080" height="1920" role="img" aria-label="Tu afiche"></canvas></figure>
+</div></section>
+
+<i class="ancla" id="funciones"></i>
+<section class="af a6">
+  <h2><span class="mad t"><b>También tocan</b></span></h2>
+  <div class="grilla" id="grilla">
+    <div><button type="button" data-t="Transmitís acostado para Kick y parado para TikTok o Shorts al mismo tiempo, cada uno con su propio acomodo.">Horizontal y vertical</button></div>
+    <div><button type="button" data-t="Tocás un botón y se guardan los últimos 30 segundos, en horizontal y en vertical, listos para subir.">Clips con un botón</button><button type="button" data-t="Le saca el fondo de color a tu cámara. También ajustás brillo, contraste y color.">Pantalla verde</button></div>
+    <div><button type="button" data-t="Usás tu escena de WALD como cámara en Discord o Zoom.">Cámara virtual</button><button type="button" data-t="Avisan en pantalla quién te sigue o se suscribe, con tu GIF y tu música.">Alertas de Kick</button><button type="button" data-t="Hablás unos segundos y WALD acomoda el volumen y saca el ruido de fondo.">Micrófono que se ajusta solo</button></div>
+    <div><button type="button" data-t="Si venís de otro programa, traés tus escenas y no empezás de cero.">Escenas de OBS y Streamlabs</button><button type="button" data-t="Grabás en MP4, MKV, MOV o FLV, sin necesidad de estar en vivo.">Grabación en cuatro formatos</button></div>
+    <div><button type="button" data-t="Cambiás los colores de toda la ventana. El de las fotos es Frutilla.">Temas</button><button type="button" data-t="Todavía son pocos, pero cualquiera puede hacer uno.">Plugins</button><button type="button" data-t="WALD está en español, inglés, ruso y chino.">Cuatro idiomas</button></div>
+  </div>
+  <p class="cuenta" id="cuenta" aria-live="polite">Tocá cualquiera y te contamos qué hace.</p>
+</section>
+
+<i class="ancla" id="ayuda"></i>
+<section class="af a7">
+  <h2><span class="mad t"><b>Compará antes de elegir</b></span></h2>
+<div class="tabla"><table><thead><tr><td></td><th scope="col" class="w">WALD</th><th scope="col">OBS</th><th scope="col">Streamlabs</th></tr></thead><tbody>
+    <tr><th scope="row">Gratis</th><td class="w">Todo</td><td>Todo</td><td>Tiene plan pago</td></tr>
+    <tr><th scope="row">Varias plataformas a la vez</th><td class="w">Incluido</td><td>Con un plugin</td><td>Una horizontal y una vertical; más, pagando</td></tr>
+    <tr><th scope="row">Formato vertical</th><td class="w">Incluido</td><td>Con un plugin</td><td>Incluido</td></tr>
+    <tr><th scope="row">Alertas de Kick</th><td class="w">Con tu GIF y tu música</td><td>Con otra página</td><td>Incluido</td></tr>
+    <tr><th scope="row">Pantalla verde</th><td class="w">Incluido</td><td>Incluido</td><td>Incluido</td></tr>
+    <tr><th scope="row">Cámara virtual</th><td class="w">Incluido</td><td>Incluido</td><td>Incluido</td></tr>
+    <tr><th scope="row">Plugins</th><td class="w">Pocos, recién empieza</td><td>Miles</td><td>Tienda de apps</td></tr>
+    <tr><th scope="row">Dónde funciona</th><td class="w">Solo Windows</td><td>Windows, Mac y Linux</td><td>Windows y Mac</td></tr>
+  </tbody></table></div><p class="nota" style="margin-top:22px">Si necesitás muchos plugins o usás Mac o Linux, te conviene OBS. Los datos de OBS y Streamlabs son del 18 de diciembre de 2026; los de Streamlabs salen de <a href="https://streamlabs.com/ultra" rel="noopener">su página</a>.</p>
+  <div class="puerta">
+    <h2><span class="mad t"><b>Lo que</b></span> <span class="mad t"><b>preguntan</b></span> <span class="mad t"><b>en la puerta</b></span></h2>
+<div class="faq"><details open><summary>¿Qué necesito?</summary><p>Windows 10 u 11 de 64 bits. El instalador es un solo archivo, WALD-Instalar.msi, y no pide ser administrador.</p></details>
+    <details><summary>¿Anda en cualquier compu?</summary><p>WALD gasta poco, pero el juego también necesita su parte. En una PC de 2 núcleos va justo: probá juegos livianos en 720p y 30 cuadros, y grabá un ratito antes de salir en vivo.</p></details>
+    <details><summary>Windows me muestra un aviso</summary><p>WALD es nuevo y todavía no tiene firma digital. Si dice «Windows protegió tu PC», tocá «Más información» y después «Ejecutar de todas formas». Si tu antivirus dice que encontró una amenaza, no lo desactives ni lo instales: <a href="https://github.com/SimonvWald/WALD/issues/new/choose">contanos qué cartel salió</a>.</p></details>
+    <details><summary>¿Me pueden banear por usarlo?</summary><p>WALD no toca los archivos de los juegos ni se mete en su memoria. Solo mira la imagen de la ventana y escucha el sonido.</p></details>
+    <details><summary>¿Cómo lo desinstalo?</summary><p>Desde Configuración de Windows, en Aplicaciones. Tus grabaciones y clips quedan guardados.</p></details>
+</div>
+  </div>
+  <div class="gente">
+    <div id="fallas"><h3>¿Algo no anda?</h3><p>Contanos qué pasó y lo arreglamos. En GitHub el reporte es público, así que no pegues tus claves. Si no tenés cuenta, escribinos por Instagram a <a href="https://www.instagram.com/wald.studiio/" target="_blank" rel="noopener">@wald.studiio</a>.</p>
+      <div class="filas"><a class="sello" href="https://github.com/SimonvWald/WALD/issues/new/choose" target="_blank" rel="noopener">Reportar una falla</a><a class="sello" href="https://github.com/SimonvWald/WALD/issues?q=is%3Aissue" target="_blank" rel="noopener">Ver las reportadas</a></div></div>
+<div id="apoyar"><h3>Hecho para todos</h3><p>WALD es de código abierto: cualquiera puede ver cómo está hecho y <a href="https://github.com/SimonvWald/WALD/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">ayudar a mejorarlo</a>. Si te sirve, podés aportar lo que quieras para que siga creciendo.</p>
+    <div class="filas"><a class="sello" href="https://cafecito.app/waldstudio" target="_blank" rel="noopener">Cafecito (pesos)</a><a class="sello" href="https://www.patreon.com/cw/WALDstream" target="_blank" rel="noopener">Patreon (dólares)</a><a class="sello" href="https://github.com/SimonvWald/WALD/tree/main/app" target="_blank" rel="noopener">Ver el código</a></div></div>
+  </div>
+</section>
+
+<section class="fin" aria-label="Descargar WALD"><i id="descargar"></i><div class="cierre">
+  <img class="mesita" src="fin/mesa.webp" width="2000" height="1125" loading="lazy" alt="">
+  <div class="dichos">
+    <h2><span class="mad"><b>Tu primer vivo empieza acá</b></span></h2>
+    <a class="entrada" id="bajar" href="https://github.com/SimonvWald/WALD/releases/latest/download/WALD-Instalar.msi"><span>Descargar para Windows</span><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v14M5 11l7 7 7-7"/></svg></i></a>
+    <p>Gratis. Versión 1.0.15 · 29 de diciembre. <span id="bajadas"></span></p>
+    <p style="margin-top:2px">Windows puede mostrar un aviso. <button type="button" class="lnk" id="porque">Por qué y qué hacer</button></p>
+  </div>
+  <div class="letras" role="img" aria-label="La palabra WALD en letras grandes de plastilina, con la gata parada sobre la L.">
+    <div class="letra" style="--x:0;--a:4.5"><b><img src="fin/W.webp" loading="lazy" alt=""></b></div>
+    <div class="letra" style="--x:4.42;--a:3.6"><b><img src="fin/A.webp" loading="lazy" alt=""></b></div>
+    <div class="letra" style="--x:8.2;--a:3.4"><b><img src="fin/L.webp" loading="lazy" alt=""></b></div>
+    <div class="letra" style="--x:11.8;--a:3.4"><b><img src="fin/D.webp" loading="lazy" alt=""></b></div>
+    <div class="gatita" style="--x:9.55"><b><img src="fin/g14.webp" loading="lazy" alt=""></b></div>
   </div>
 </div></section>
+</main>
+<footer>Valorant y League of Legends son marcas de Riot Games. OBS Studio, Streamlabs, Kick, Twitch, YouTube y TikTok son marcas de sus dueños. WALD no está asociado con ninguno de ellos. <a href="firma.html">Code signing policy y privacidad</a></footer>
 
-<section id="comparacion"><div class="wrap">
-  <h2>WALD, OBS y Streamlabs</h2>
-  <div class="rule"></div>
-  <h3 class="st">Cuánto usa de tu PC al transmitir</h3>
-  <p class="sd">Barra más corta es mejor: queda más PC para el juego.</p>
-  <div class="cards"><div class="card"><div class="ch"><svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg><div><h4>Procesador</h4><p>Cuánto trabaja uno de los núcleos</p></div></div><div class="bar w1"><span class="who"><img src="img/logo.png" alt="" width="24" height="24">WALD</span><i style="width:55.7%"></i><b>9,9 %</b></div><div class="bar"><span class="who">OBS</span><i style="width:100.0%"></i><b>17,8 %</b></div></div><div class="card"><div class="ch"><svg class="ic" aria-hidden="true"><use href="#i-ram"/></svg><div><h4>Memoria RAM</h4><p>Lo que le saca al juego</p></div></div><div class="bar w1"><span class="who"><img src="img/logo.png" alt="" width="24" height="24">WALD</span><i style="width:60.7%"></i><b>122 MB</b></div><div class="bar"><span class="who">OBS</span><i style="width:100.0%"></i><b>201 MB</b></div></div><div class="card"><div class="ch"><svg class="ic" aria-hidden="true"><use href="#i-gpu"/></svg><div><h4>Placa de video</h4><p>La parte que arma el video</p></div></div><div class="bar w1"><span class="who"><img src="img/logo.png" alt="" width="24" height="24">WALD</span><i style="width:56.3%"></i><b>31 %</b></div><div class="bar"><span class="who">OBS</span><i style="width:100.0%"></i><b>55 %</b></div></div><div class="card"><div class="ch"><svg class="ic" aria-hidden="true"><use href="#i-disk"/></svg><div><h4>Espacio en el disco</h4><p>Lo que ocupa el programa</p></div></div><div class="bar w1"><span class="who"><img src="img/logo.png" alt="" width="24" height="24">WALD</span><i style="width:1.5%"></i><b>8,3 MB</b></div><div class="bar"><span class="who">OBS</span><i style="width:100.0%"></i><b>588 MB</b></div></div></div>
-  <p class="frase">Los dos mandaron el mismo video: <b>30 cuadros por segundo</b>.</p>
-  <p class="nota">Lo medimos nosotros el 18 de diciembre de 2026 con WALD 1.0.1 y OBS Studio 33.0.3, en una sola PC: Ryzen 5 2400G, Radeon RX 580, 16 GB de RAM y Windows 11. Cada uno transmitió dos veces, un minuto cada vez: pantalla en 1080p a 30 cuadros, 6000 kbps, micrófono y sonido del escritorio. Los números son el promedio. Entre una vuelta y otra, la RAM de OBS fue de 172 a 230 MB y la de WALD de 116 a 128 MB. En otra PC cambian. <a href="datos/medicion-2026-12-18.json">Ver los datos</a>.</p>
-  <details class="nums"><summary>Ver los números en una tabla</summary><table><thead><tr><td></td><th scope="col">WALD</th><th scope="col">OBS Studio</th></tr></thead><tbody><tr><th scope="row">Procesador (de un núcleo)</th><td>9,9 %</td><td>17,8 %</td></tr><tr><th scope="row">Memoria RAM en uso</th><td>122 MB</td><td>201 MB</td></tr><tr><th scope="row">Codificador de la placa de video</th><td>31 %</td><td>55 %</td></tr><tr><th scope="row">Cuadros por segundo recibidos</th><td>30</td><td>30</td></tr><tr><th scope="row">Espacio en disco</th><td>8,3 MB</td><td>588 MB</td></tr></tbody></table></details>
-  <h3 class="st" id="partida-real">En una partida real</h3>
-  <p class="sd">Un directo de verdad en Kick, jugando al TFT durante una hora y diez.</p>
-  <table class="func dos"><thead><tr><td></td><th scope="col">Antes (1.0.1)</th><th scope="col" class="wc">Ahora (1.0.3)</th></tr></thead><tbody><tr><th scope="row">Procesador (de un núcleo)</th><td>24 %</td><td class="wc">20 %</td></tr><tr><th scope="row">Memoria RAM en uso</th><td>140 MB</td><td class="wc">180 MB</td></tr><tr><th scope="row">Duración medida</th><td>12 min</td><td class="wc">70 min</td></tr></tbody></table>
-  <p class="nota">Usó menos procesador y más memoria. No es una comparación exacta: fueron dos partidas distintas, el 19 y el 25 de diciembre de 2026, en la misma PC, y las escenas pueden no haber sido iguales. El directo del 25 fue a 720p, 30 cuadros y 3250 kbps. La conexión se atrasó 14 veces, 13 de ellas en los primeros 7 minutos: WALD salteó cuadros y siguió transmitiendo. <a href="datos/directo-2026-12-25.csv">Ver los datos</a>.</p>
-  <h3 class="st">Una transmisión, varias plataformas</h3>
-  <div class="reparte"><div class="pc"><img src="img/logo.png" alt="" width="84" height="84"><span>Tu PC</span></div>
-<svg class="cables" viewBox="0 0 200 160" preserveAspectRatio="none" aria-hidden="true"><path d="M0 80C90 80 90 27 200 27M0 80H200M0 80C90 80 90 133 200 133"/></svg>
-<div class="dest"><span>Kick</span><span>Twitch</span><span>YouTube</span></div></div>
-<p class="frase">Con una plataforma, WALD usa <b>9,9 %</b> de un núcleo. Con tres a la vez, <b>11,6 %</b>.</p>
-  <h3 class="st">Qué trae cada uno</h3>
-  <table class="func"><thead><tr><td></td><th scope="col" class="wc">WALD</th><th scope="col">OBS</th><th scope="col">Streamlabs</th></tr></thead><tbody><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-coin"/></svg>Gratis</span></th><td class="si wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Todo</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Todo</td><td class="mas"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-mas"/></svg></span>Tiene plan pago</td></tr><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-multi"/></svg>Varias plataformas a la vez</span></th><td class="si wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td><td class="mas"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-mas"/></svg></span>Con un plugin</td><td class="mas"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-mas"/></svg></span>Una horizontal y una vertical; más, pagando</td></tr><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-vert"/></svg>Formato vertical</span></th><td class="si wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td><td class="mas"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-mas"/></svg></span>Con un plugin</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td></tr><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg>Alertas de Kick</span></th><td class="si wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Con tu GIF y tu música</td><td class="mas"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-mas"/></svg></span>Con otra página</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td></tr><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-green"/></svg>Fondo verde y efectos</span></th><td class="no wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-no"/></svg></span>Todavía no</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td></tr><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-cam"/></svg>Cámara virtual</span></th><td class="no wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-no"/></svg></span>Todavía no</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Incluido</td></tr><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-plug"/></svg>Plugins</span></th><td class="mas wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-mas"/></svg></span>Pocos, recién empieza</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Miles</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Tienda de apps</td></tr><tr><th scope="row"><span><svg class="ic" aria-hidden="true"><use href="#i-pc"/></svg>Dónde funciona</span></th><td class="mas wc"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-mas"/></svg></span>Solo Windows</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Windows, Mac y Linux</td><td class="si"><span class="m"><svg class="mk" aria-hidden="true"><use href="#i-si"/></svg></span>Windows y Mac</td></tr></tbody></table>
-  <p class="nota">Si necesitás fondo verde, muchos plugins o usás Mac o Linux, te conviene OBS. Datos revisados el 18 de diciembre de 2026; los de Streamlabs salen de <a href="https://streamlabs.com/ultra" rel="noopener">su página</a>.</p>
-</div></section>
-
-<section id="ayuda" class="alt"><div class="wrap">
-  <h2>Antes de instalar</h2>
-  <div class="rule"></div>
-  <ul class="req">
-    <li><b>Windows 10 u 11 de 64 bits.</b> El instalador es un solo archivo, WALD-Instalar.msi, y no pide ser administrador.</li>
-    <li><b>Si aparece «Windows protegió tu PC»:</b> es porque WALD es nuevo y todavía no tiene firma digital, que es paga. Tocá «Más información» y después «Ejecutar de todas formas».</li>
-    <li><b>Para empezar:</b> pegá la clave de transmisión de Kick (o de otra plataforma) en Destinos, agregá tu juego y apretá «Salir en vivo».</li>
-    <li><b>Para desinstalar:</b> desde Configuración de Windows, en Aplicaciones. Tus grabaciones y clips quedan guardados.</li>
-    <li><b>Anticheat:</b> WALD no toca los archivos de los juegos ni se mete en su memoria.</li>
-  </ul>
-</div></section>
-
-<section id="fallas"><div class="wrap">
-  <h2>¿Algo no anda?</h2>
-  <div class="rule"></div>
-  <p class="apoyo">Contanos qué pasó y lo vamos arreglando. También podés mirar las fallas que ya reportaron y proponer ideas.</p>
-  <div class="dls">
-    <a class="btn" href="https://github.com/SimonvWald/WALD/issues/new/choose" target="_blank" rel="noopener">Reportar una falla</a>
-    <a class="btn" href="https://github.com/SimonvWald/WALD/issues?q=is%3Aissue" target="_blank" rel="noopener">Ver las reportadas</a>
-    <a class="btn" href="https://github.com/SimonvWald/WALD/tree/main/app" target="_blank" rel="noopener">Ver el código</a>
-  </div>
-  <p class="apoyo" style="margin-top:20px;font-size:16px">WALD es de código abierto: cualquiera puede revisar cómo está hecho y <a href="https://github.com/SimonvWald/WALD/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">ayudar a mejorarlo</a>.</p>
-  <p class="apoyo" style="margin-top:20px;font-size:16px">Para reportar hace falta una cuenta gratis de GitHub, y el reporte es público: no pegues tus claves. ¿No tenés cuenta? Escribinos por Instagram a <a href="https://www.instagram.com/wald.studiio/" target="_blank" rel="noopener">@wald.studiio</a>.</p>
-</div></section>
-
-<section id="apoyar" class="alt"><div class="wrap">
-  <h2>Apoyar el proyecto</h2>
-  <div class="rule"></div>
-  <p class="apoyo">WALD es gratis y sin publicidad. Si te sirve, podés aportar lo que quieras para que siga creciendo.</p>
-  <div class="dls">
-    <a class="btn" href="https://cafecito.app/waldstudio" target="_blank" rel="noopener">Cafecito (pesos)</a>
-    <a class="btn" href="https://www.patreon.com/cw/WALDstream" target="_blank" rel="noopener">Patreon (dólares)</a>
-  </div>
-</div></section>
-
-<footer><div class="wrap">Valorant es una marca de Riot Games. OBS Studio y Streamlabs son marcas de sus dueños. WALD no está asociado con ninguno de ellos. <a href="firma.html">Code signing policy y privacidad</a></div></footer>
-
-<dialog class="aviso" id="aviso" aria-labelledby="aviso-t">
+<dialog id="aviso" aria-labelledby="aviso-t">
   <h2 id="aviso-t">Puede saltar un aviso de Windows</h2>
   <p id="bajando" hidden><b>WALD ya se está descargando.</b></p>
-  <p>WALD es nuevo y todavía no tiene firma digital, un certificado pago que le dice a Windows quién hizo el programa. Por eso puede avisarte que no lo conoce.</p>
-  <ol>
-    <li>Abrí <b>WALD-Instalar.msi</b>.</li>
-    <li>Si dice «Windows protegió tu PC», tocá <b>Más información</b>.</li>
-    <li>Tocá <b>Ejecutar de todas formas</b>.</li>
-  </ol>
-  <p><b>¿Ya tenés WALD?</b> Abrilo igual: se actualiza encima y tus escenas, cuentas y ajustes quedan como están. Desde la 1.0.6, las versiones nuevas llegan con un botón adentro de WALD.</p>
+  <p>WALD es nuevo y todavía no tiene firma digital, un certificado que le dice a Windows quién hizo el programa. Por eso puede avisarte que no lo conoce.</p>
+  <ol><li>Abrí <b>WALD-Instalar.msi</b>.</li><li>Si dice «Windows protegió tu PC», tocá <b>Más información</b>.</li><li>Tocá <b>Ejecutar de todas formas</b>.</li></ol>
+  <p><b>¿Ya tenés WALD?</b> Abrilo igual: se actualiza encima y tus escenas, cuentas y ajustes quedan como están.</p>
   <p><b>No desactives el antivirus.</b> Si te lo bloquea o dice que encontró una amenaza, no lo instales y <a href="https://github.com/SimonvWald/WALD/issues/new/choose">contanos qué cartel salió</a>. Bajá WALD solo desde esta página.</p>
-  <button class="btn" type="button" id="entendido">Entendido</button>
+  <button class="entrada" type="button" id="entendido"><span>Entendido</span></button>
 </dialog>
+
 <script>
+document.documentElement.classList.add('con-js');
+const $ = (q, d = document) => d.querySelector(q), $$ = (q, d = document) => [...d.querySelectorAll(q)];
+const quieto = matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+// La rueda del mouse avanza de a saltos: esto los une en un solo movimiento. El panel tactil y el celular ya vienen suaves.
+if (!quieto) {
+  let meta = 0, y = 0, anda = false, antes = 0;
+  const paso = t => { const dt = Math.max(0, Math.min(.05, (t - antes) / 1000)); antes = t; if (Math.abs(scrollY - y) > 3) { anda = false; return; } y += (meta - y) * (1 - Math.exp(-dt * 8.5)); if (Math.abs(meta - y) < .6) { y = meta; anda = false; } scrollTo({ top: y, behavior: 'instant' }); y = anda ? y : scrollY; if (anda) requestAnimationFrame(paso); };
+  addEventListener('wheel', e => {
+    const d = e.deltaMode === 1 ? e.deltaY * 34 : e.deltaMode === 2 ? e.deltaY * innerHeight : e.deltaY; if (e.ctrlKey || e.shiftKey || e.deltaX || $('dialog[open]') || (e.deltaMode === 0 && Math.abs(d) < 50)) { anda = false; return; }
+    e.preventDefault(); if (!anda) { meta = y = scrollY; antes = performance.now(); } meta = Math.max(0, Math.min(document.documentElement.scrollHeight - innerHeight, meta + d)); if (!anda) { anda = true; requestAnimationFrame(paso); }
+  }, { passive: false });
+}
+
+
+
+// ---- Letra de madera. De dos tipos elige el que menos hay que estirar para llenar el renglon.
+const TIPOS = [{ f: 'Bowlby', c: .62 }, { f: 'League', c: 1 }], regla = document.createElement('canvas').getContext('2d');
+const medir = (texto, ancho, alto, techo = 1.26) => TIPOS.map(({ f, c }) => {
+  regla.font = `200px ${f}`; const m = regla.measureText(texto), izq = m.actualBoundingBoxLeft, w = Math.max(1, m.actualBoundingBoxRight + izq), cap = regla.measureText('H').actualBoundingBoxAscent;
+  // las tildes y los guiones bajos tambien tienen que entrar en el renglon
+  const baja = m.actualBoundingBoxDescent > cap * .06 ? m.actualBoundingBoxDescent : 0, sy = Math.min(alto / (cap + baja), alto * techo / (Math.max(cap, m.actualBoundingBoxAscent) + baja)), sx = Math.min(ancho / w, sy * 1.75);
+  return { f, izq, w, sx, sy, baja: baja * sy, base: (200 - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent, cuesta: Math.abs(Math.log(sy * w / ancho)) * c };
+}).sort((a, b) => a.cuesta - b.cuesta)[0];
+const poner = e => {
+  const b = e.firstElementChild, W = e.clientWidth, H = parseFloat(getComputedStyle(e).height) / 1.28; if (!W || !H) return; const m = medir(b.textContent.toUpperCase(), W, H, e.previousElementSibling ? 1.07 : 1.26);
+  b.style.cssText = `font:400 200px/1 ${m.f};bottom:auto;top:0;transform:translate(${m.izq * m.sx}px,${H * 1.28 - m.baja - m.base * m.sy}px) scale(${m.sx},${m.sy})`;
+};
+$$('.mad,.pesa,.piso,.vs i').forEach((e, i) => { const p = `${-(i * 337 % 760)}px ${-(i * 211 % 760)}px`; e.style.maskPosition = p; e.style.webkitMaskPosition = p; });
+const maderas = $$('.mad'), imprimir = () => maderas.forEach(poner);
+const letras = Promise.all([document.fonts.load('200px Bowlby'), document.fonts.load('200px League')]).catch(() => {});
+letras.then(imprimir); new ResizeObserver(imprimir).observe(document.body);
+
+const siguiente = a => { let s = a?.nextElementSibling; while (s && !s.matches('section')) s = s.nextElementSibling; return s; };
+// ---- Cada afiche queda pegado y el que sigue se pega encima.
+{
+  const af = $$('.af'), topes = () => af.forEach(a => a.style.setProperty('--tope', `${Math.min(0, innerHeight - a.offsetHeight)}px`));
+  const o = new ResizeObserver(topes); af.forEach(a => o.observe(a)); addEventListener('resize', topes); topes();
+  // con el teclado se puede volver a un afiche que quedo tapado: lo destapa
+  document.addEventListener('focusin', e => { const a = e.target.closest?.('.af'), s = siguiente(a); if (!s) return; const r = e.target.getBoundingClientRect(); if (s.getBoundingClientRect().top < r.bottom + 10) scrollTo({ top: a.previousElementSibling.getBoundingClientRect().top + scrollY + Math.max(0, Math.min(r.top - a.getBoundingClientRect().top - innerHeight / 3, a.offsetHeight - innerHeight)), behavior: 'instant' }); });
+}
+const tapado = e => { const a = e.closest('.af'), s = siguiente(a), r = e.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || (s && s.getBoundingClientRect().top < r.top + 20); };
+
+// ---- La gata impresa en semitono: negro para las sombras, rosa para lo rojo, y papel blanco abajo.
+const GATAS = {"canta": {"c": 8, "f": 4, "n": 32, "fps": 12, "w": 256, "h": 360, "quieta": 5}, "juega": {"c": 8, "f": 2, "n": 12, "fps": 8, "w": 377, "h": 360, "quieta": 0}, "boxea": {"c": 8, "f": 2, "n": 12, "fps": 8, "w": 327, "h": 360, "quieta": 9}};
+const VERT = 'attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}';
+const FRAG = `precision highp float;varying vec2 v;uniform sampler2D t;uniform vec4 cel;uniform vec2 px;uniform float paso,borde;uniform vec3 tinta;
+vec4 m(vec2 u){u=clamp(u,vec2(.004),vec2(.996));return texture2D(t,cel.xy+vec2(u.x,1.-u.y)*cel.zw);}
+float punto(vec2 q,float a){float c=cos(a),s=sin(a);q=mat2(c,-s,s,c)*q/paso*3.14159;return .5+.25*(cos(q.x)+cos(q.y));}
+void main(){vec2 u=v,q=v*px;vec4 k=m(u);float a=0.;for(int i=0;i<16;i++){float g=float(i)*.3927;a=max(a,m(u+vec2(cos(g),sin(g))*borde/px).a);}
+vec3 c=k.a>.02?k.rgb/max(k.a,.02):vec3(1.);float l=dot(c,vec3(.3,.59,.11));l=clamp((l-.13)*1.28,0.,1.);l=pow(l,.86);
+vec4 d=m(u+vec2(1.6,-1.2)/px*paso*.32);float r=clamp((d.r-max(d.g,d.b))*2.5-.12,0.,1.)*d.a;
+float n=smoothstep(-.07,.07,punto(q,.4)-l-.02)*smoothstep(.35,.65,k.a);float o=smoothstep(-.07,.07,punto(q,1.1)-(1.-r*1.25));
+float si=smoothstep(.4,.6,a);vec3 z=mix(vec3(1.,.985,.97),tinta,o);z=mix(z,vec3(.082,.043,.063),n);gl_FragColor=vec4(z,1.)*si;}`;
+const hojas = {};
+const cargar = q => hojas[q] ||= new Promise((si, no) => { const i = new Image(); i.onload = () => i.decode().catch(() => {}).then(() => si(i)); i.onerror = no; i.src = `gata/${q}.webp`; });
+class Gata {
+  constructor(lona, tinta = [1, .18, .494]) {
+    this.lona = lona; const g = this.g = lona.getContext('webgl', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true }); if (!g) return;
+    const p = g.createProgram(); for (const [t, s] of [[g.VERTEX_SHADER, VERT], [g.FRAGMENT_SHADER, FRAG]]) { const h = g.createShader(t); g.shaderSource(h, s); g.compileShader(h); g.attachShader(p, h); }
+    g.linkProgram(p); g.useProgram(p); g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW); g.enableVertexAttribArray(0); g.bindAttribLocation(p, 0, 'p'); g.vertexAttribPointer(g.getAttribLocation(p, 'p'), 2, g.FLOAT, false, 0, 0);
+    this.u = n => g.getUniformLocation(p, n); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); g.bindTexture(g.TEXTURE_2D, g.createTexture()); for (const [k, v] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, v);
+    g.uniform3fv(this.u('tinta'), tinta);
+  }
+  async usar(q) { const i = await cargar(q); if (this.g) this.g.texImage2D(this.g.TEXTURE_2D, 0, this.g.RGBA, this.g.RGBA, this.g.UNSIGNED_BYTE, i); this.q = q; this.i = i; return this; }
+  dibujar(n, w, h, paso) {
+    const { g, lona } = this, { c, f } = GATAS[this.q]; if (lona.width !== w || lona.height !== h) { lona.width = w; lona.height = h; }
+    if (!g) { const x = lona.getContext('2d'), a = this.i.width / c, b = this.i.height / f; x.clearRect(0, 0, w, h); x.drawImage(this.i, n % c * a, Math.floor(n / c) * b, a, b, 0, 0, w, h); return; }
+    g.viewport(0, 0, w, h); g.uniform4f(this.u('cel'), n % c / c, Math.floor(n / c) / f, 1 / c, 1 / f); g.uniform2f(this.u('px'), w, h); g.uniform1f(this.u('paso'), paso); g.uniform1f(this.u('borde'), h * .009); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3);
+  }
+}
+$$('canvas.gata').forEach(async lona => {
+  const q = lona.dataset.de, d = GATAS[q]; lona.style.setProperty('--p', d.w / d.h);
+  if (q !== 'canta') await new Promise(si => new IntersectionObserver((l, o) => { if (l.some(x => x.isIntersecting)) { o.disconnect(); si(); } }, { rootMargin: '900px' }).observe(lona));
+  const g = await new Gata(lona).usar(q); let n = -1, tam = '';
+  const pinta = t => {
+    if (!quieto) requestAnimationFrame(pinta); if (!quieto && tapado(lona)) return;
+    const k = quieto ? d.quieta : Math.floor(t / 1000 * d.fps) % d.n, e = Math.min(2, devicePixelRatio || 1), w = Math.round(lona.clientWidth * e), h = Math.round(lona.clientHeight * e), f = lona._puntos || 1, s = `${k} ${w} ${h} ${f.toFixed(2)}`; if (s === tam || !w) return; tam = s; n = k; g.dibujar(k, w, h, Math.max(3.7 * e, h / 168) * f);
+  };
+  requestAnimationFrame(pinta); if (quieto) addEventListener('resize', () => requestAnimationFrame(pinta));
+});
+
+// ---- El afiche de cada uno: se arma en 1080x1920 y se baja como imagen.
+const ficha = $('#ficha'), hoja = $('#hoja');
+{
+  const c = hoja.getContext('2d'), capa = document.createElement('canvas'), k = capa.getContext('2d'); capa.width = 1080; capa.height = 1920; const lonaG = document.createElement('canvas'); let G, papel, gasto, turno = 0;
+  const foto = s => new Promise(si => { const i = new Image(); i.onload = () => si(i); i.onerror = () => si(null); i.src = s; });
+  const TINTAS = [['#ff2e7e', '#ff7a00', '#ffe600'], ['#13d977', '#8fe83c', '#ffe600'], ['#5b8cff', '#b48cf0', '#ff7ab8']];
+  const renglon = (x, t, x0, y, w, h, color) => { const m = medir(t, w, h, 1.06); x.save(); x.translate(x0 + m.izq * m.sx + (w - m.w * m.sx) / 2, y + h - m.baja); x.scale(m.sx, m.sy); x.font = `200px ${m.f}`; x.fillStyle = color; x.fillText(t, 0, 0); x.restore(); };
+  window.afiche = async (e0 = .6) => {
+    const v = ++turno, d = new FormData(ficha), nick = (d.get('nick') || 'Vos').trim().toUpperCase() || 'VOS', juego = (d.get('juego') || '').trim().toUpperCase(), [H, M] = (d.get('hora') || '21:00').split(':'), redes = d.getAll('red');
+    await letras; papel ||= foto('img/papel.webp'); gasto ||= foto('img/tinta.webp'); G ||= new Gata(lonaG); const [P, T] = await Promise.all([papel, gasto]); const q = d.get('gata'), gt = GATAS[q]; await cargar(q); if (v !== turno) return; await G.usar(q); if (v !== turno) return;
+    for (const [l, x] of [[hoja, c], [capa, k]]) { if (l.width !== Math.round(1080 * e0)) { l.width = Math.round(1080 * e0); l.height = Math.round(1920 * e0); } x.setTransform(e0, 0, 0, e0, 0, 0); }
+    const f = c.createLinearGradient(0, 0, 0, 1920); TINTAS[d.get('tinta')].forEach((x, i) => f.addColorStop(i / 2, x)); c.globalCompositeOperation = 'source-over'; c.fillStyle = f; c.fillRect(0, 0, 1080, 1920); if (P) c.drawImage(P, 0, 0, 900, 1500, 0, 0, 1152, 1920);
+    k.globalCompositeOperation = 'source-over'; k.clearRect(0, 0, 1080, 1920); const n = '#150b10'; renglon(k, 'EN VIVO', 60, 104, 960, 180, n); renglon(k, nick, 60, 312, 960, 390, n);
+    const dia = d.get('dia').toUpperCase() + (d.get('dia') === 'Hoy' || d.get('dia') === 'Mañana' ? ' A LAS ' : ' ') + (+H) + (M === '00' ? '' : ':' + M) + (d.get('dia') === 'Hoy' || d.get('dia') === 'Mañana' ? '' : ' HS');
+    renglon(k, dia, 60, juego ? 1500 : 1540, 960, juego ? 126 : 150, n); if (juego) renglon(k, juego, 60, 1655, 960, 74, n);
+    if (T) { k.globalCompositeOperation = 'destination-in'; k.fillStyle = k.createPattern(T, 'repeat'); k.fillRect(0, 0, 1080, 1920); } c.drawImage(capa, 0, 0, 1080, 1920);
+    const gh = q === 'juega' ? 780 : 950, gw = Math.round(gh * gt.w / gt.h), e = Math.min(1, 1040 / gw), w = Math.round(gw * e), h = Math.round(gh * e); G.dibujar(gt.quieta, Math.round(w * e0), Math.round(h * e0), 9.5 * e0); c.drawImage(lonaG, (1080 - w) / 2, 1478 - h, w, h);
+    c.font = '800 42px Archivo'; const a = redes.map(r => c.measureText(r).width + 48); let x0 = 60; const col = { Kick: ['#53fc18', n], Twitch: ['#9146ff', '#fff'], YouTube: ['#ff0033', '#fff'], TikTok: ['#fff', n] };
+    redes.forEach((r, i) => { c.save(); c.translate(x0 + a[i] / 2, 1794); c.rotate((i % 2 ? 1 : -1) * .025); c.fillStyle = col[r][0]; c.fillRect(-a[i] / 2, -37, a[i], 74); c.fillStyle = col[r][1]; c.textAlign = 'center'; c.fillText(r, 0, 15); c.restore(); x0 += a[i] + 14; });
+    c.fillStyle = n; c.font = '700 29.5px Archivo'; c.textAlign = 'left'; c.fillText('Hecho con WALD, gratis para transmitir: simonvwald.github.io/WALD', 60, 1884);
+    hoja.setAttribute('aria-label', `Afiche: en vivo, ${nick}, ${dia}${juego ? ', ' + juego : ''}${redes.length ? ', en ' + redes.join(', ') : ''}.`);
+  };
+  let esp; const pedir = () => { clearTimeout(esp); esp = setTimeout(() => window.afiche(), 60); };
+  ficha.addEventListener('input', pedir);
+  // se dibuja en un rato libre, para no frenar mientras se baja
+  addEventListener('load', () => setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { window.afiche(); $$('.fin img').forEach(i => { i.loading = 'eager'; i.decode().then(() => { if (!i.closest('.letra')) return; const l = document.createElement('canvas'); l.width = i.naturalWidth; l.height = i.naturalHeight; l.getContext('2d').drawImage(i, 0, 0); i.replaceWith(l); }).catch(() => {}); }); }), 900));
+  ficha.addEventListener('submit', async e => {
+    e.preventDefault(); await window.afiche(1); const b = await new Promise(si => hoja.toBlob(si, 'image/png')), F = new File([b], 'mi-vivo.png', { type: 'image/png' });
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [F] })) { try { await navigator.share({ files: [F] }); return; } catch (x) { if (x.name === 'AbortError') return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'mi-vivo.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  });
+  // el nick de la portada y el del afiche son el mismo
+  const campos = $$('.campo-nick'), vos = $('#vos'); campos.forEach(i => i.addEventListener('input', () => { campos.forEach(o => { if (o !== i) o.value = i.value; }); vos.textContent = i.value.trim() || 'Vos'; poner(vos.parentElement); }));
+}
+
+// ---- Los cuatro pasos: cada uno acerca la parte de la ventana que explica.
+const pasos = $$('.partes button'), foto = $('.lente img'), quedate = $('.quedate');
+const acercar = k => {
+  pasos.forEach((x, i) => x.setAttribute('aria-pressed', i === Math.max(0, k))); if (k < 0) { foto.style.transform = ''; return; }
+  const [x, y, z] = pasos[k].dataset.z.split(' ').map(Number); foto.style.transform = `scale(${z}) translate(${-Math.min(x, 1 - 1 / z) * 100}%,${-Math.min(y, 1 - 1 / z) * 100}%)`;
+};
+let paso4 = -2;
+pasos.forEach((b, k) => { b.onclick = () => { if (quieto) acercar(k); else scrollTo({ top: quedate.getBoundingClientRect().top + scrollY - innerHeight + quedate.offsetHeight * (k + .62) / 4.4, behavior: 'smooth' }); }; });
+if (quieto) acercar(0);
+
+// ---- Lo que se mueve al bajar. Todo va atado al scroll: si subis, se despega.
+if (!quieto) {
+  document.documentElement.classList.add('se-mueve');
+  const lim = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), sale = p => 1 - (1 - p) ** 3, T = (e, t) => { if (e._t !== t) { e._t = t; e.style.transform = t; } };
+  const af = $$('.af').map((e, i) => ({ e, i, ancla: e.previousElementSibling })), cosas = [];
+  const desde = (q, f, orden = 0) => $$(q).forEach((e, i, l) => { const a = e.closest('.af'); cosas.push({ e, f, i, a: af.find(x => x.e === a), tarda: orden * i / Math.max(1, l.length) }); });
+  // los renglones entran deslizandose, uno de cada lado, como en la prensa
+  $$('.af:not(.a1)').forEach(a => $$('h2 .mad', a).forEach((e, i) => cosas.push({ e, i, a: af.find(x => x.e === a), tarda: 0, f: (p, e, i) => T(e, p < 1 ? `translateX(${(i % 2 ? 1 : -1) * (1 - p) * 62}vw)` : 'none') })));
+  desde('.escena .pegada', (p, e) => T(e, p < 1 ? `translate(${(1 - p) * 34}vw,${(1 - p) * 8}vh) rotate(${(1 - p) * 9}deg)` : 'none'));
+  desde('.tiras li', (p, e, i) => T(e, p < 1 ? `translateX(${(p - 1) * 130}%) rotate(${(1 - p) * (i % 2 ? 14 : -14)}deg)` : 'none'), .55);
+  desde('.vs i', (p, e) => T(e, `scaleX(${p})`));
+  desde('.mesa .pegada', (p, e) => T(e, p < 1 ? `translate(${(1 - p) * 30}vw,${(1 - p) * 10}vh) rotate(${(1 - p) * 8}deg)` : 'none'));
+  desde('.partes li', (p, e) => T(e, p < 1 ? `translateX(${(p - 1) * 60}vw)` : 'none'), .5);
+  desde('.hoja canvas', (p, e) => T(e.parentElement, p < 1 ? `translateY(${(p - 1) * 26}%) rotate(${(1 - p) * -17}deg)` : 'none'));
+  desde('#grilla div', (p, e, i) => T(e, p < 1 ? `translateX(${(i % 2 ? 1 : -1) * (1 - p) * 70}vw)` : 'none'));
+  desde('.gente h3', (p, e, i) => T(e, p < 1 ? `translateX(${(i % 2 ? 1 : -1) * (1 - p) * 30}vw)` : 'none'));
+
+  // OBS cae con todo su peso y la gata pega un salto
+  const pesa = $('.balanza .pesa:not(.w)'), gata = $('.balanza .gata'), piso = $('.piso'), wald = $('.balanza .pesa.w'); let caida = false; pesa.style.visibility = 'hidden';
+  cosas.push({ e: $('.balanza'), a: af.find(x => x.e.matches('.a3')), i: 0, tarda: 0, f: p => {
+    if (p > .62 && !caida) {
+      caida = true; pesa.style.visibility = ''; pesa.animate([{ transform: 'translateY(-110vh) rotate(-7deg)', easing: 'cubic-bezier(.6,0,1,.7)' }, { transform: 'none', offset: .58, easing: 'ease-out' }, { transform: 'translateY(-4%) rotate(1.2deg)', offset: .74, easing: 'ease-in' }, { transform: 'none' }], { duration: 760 });
+      const o = { duration: 620, delay: 430, easing: 'ease-out' }; gata.animate([{ transform: 'none' }, { transform: 'translateY(-15%) rotate(-5deg)', offset: .4, easing: 'ease-in' }, { transform: 'none', offset: .8 }, { transform: 'scale(1.03,.96)', offset: .9 }, { transform: 'none' }], o);
+      wald.animate([{ transform: 'none' }, { transform: 'translateY(-130%) rotate(90deg)', offset: .45, easing: 'ease-in' }, { transform: 'rotate(180deg)' }], o); piso.animate([{ transform: 'none' }, { transform: 'translateY(9px)' }, { transform: 'translateY(-5px)' }, { transform: 'none' }], { duration: 300, delay: 430 });
+    } else if (p < .2 && caida) { caida = false; pesa.style.visibility = 'hidden'; }
+  } });
+
+  const lugar = (e, tope) => { let y = 0; while (e && e !== tope) { y += e.offsetTop; e = e.offsetParent; } return y; };
+  let H = 0; const medirTodo = () => { H = innerHeight; for (const s of af) s.tope = Math.min(0, H - s.e.offsetHeight); for (const c of cosas) { c.y = lugar(c.e, c.a.e); c.h = c.e.offsetHeight; } }; new ResizeObserver(medirTodo).observe(document.body); addEventListener('resize', medirTodo); letras.then(medirTodo); medirTodo();
+  const uno = $('.a1 .uno'), dos = $('.a1 .dos'), canta = $('.a1 .gata'), pelea = gata, sigue = $('#escenarios'); let antes = -1;
+  const mover = () => {
+    requestAnimationFrame(mover); if (scrollY === antes && H === innerHeight && mover.quieto > 20) return; mover.quieto = scrollY === antes ? (mover.quieto || 0) + 1 : 0; antes = scrollY;
+    for (const s of af) s.arriba = s.ancla.getBoundingClientRect().top;
+    af.forEach((s, i) => {
+      const entra = lim(1 - s.arriba / H), n = af[i + 1], tapa = n ? lim(1 - n.arriba / H) : 0; s.top = Math.max(s.arriba, s.tope); if (s.arriba > H * 1.1 || tapa === 1) return;
+      // el afiche que llega viene torcido y se endereza al pegarse; el de abajo sube un poco menos
+      T(s.e, i && entra < 1 ? `rotate(${(i % 2 ? 1 : -1) * (1 - entra) * Math.min(1, entra * 5) * 3.2}deg)` : tapa > 0 ? `translateY(${-tapa * 7}vh)` : 'none');
+    });
+    for (const c of cosas) {
+      if (c.a.arriba > H * 1.1) { if (c.p !== 0) { c.p = 0; c.f(0, c.e, c.i); } continue; }
+      const y = c.a.top + c.y, fin = Math.min(H * .86, Math.max(H * .5, c.a.tope + c.y + 4)), q = lim((H * .97 - y) / (H * .97 - fin)), p = sale(lim(q * (1 + c.tarda) - c.tarda)); if (p !== c.p) { c.p = p; c.f(p, c.e, c.i); }
+    }
+    // portada: los renglones se abren y la gata se deshace en puntos gigantes
+    const k = lim(1 - sigue.getBoundingClientRect().top / H); if (k < 1) { T(uno, k ? `translateX(${-k * 22}vw)` : 'none'); T(dos, k ? `translateX(${k * 15}vw)` : 'none'); canta._puntos = 1 + k * k * 9; }
+    const a3 = af[2]; pelea._puntos = 1 + (1 - lim((1 - a3.arriba / H) * 1.25)) ** 2 * 9;
+    // los cuatro pasos avanzan mientras el afiche espera quieto
+    const r = quedate.getBoundingClientRect(), g = (H - r.top) / r.height * 4.4 - .3, z = r.top > H ? -1 : lim(Math.floor(g), -1, 3); if (z !== paso4) { paso4 = z; acercar(z); }
+  };
+  requestAnimationFrame(mover);
+}
+
+// ---- La grilla cuenta que hace cada cosa.
+{ // cada renglon del cartel ocupa todo el ancho; en el celular, si queda muy chico, se parte en dos
+  const filas = $$('#grilla div'), W = $('#grilla'), arma = () => filas.forEach((f, i) => { f.className = ''; f.style.setProperty('--s', '100px'); const l = [...f.children].map(b => b.offsetWidth), s = Math.min(98.5 * W.clientWidth / (l.reduce((a, b) => a + b, 0) + 32 * (l.length - 1)), i > 3 ? innerHeight * .1 : 400); f.className = s < 34 ? 'suelta' : ''; f.style.setProperty('--s', `${s < 34 ? Math.min(46, 100 * W.clientWidth / Math.max(...l)) : s}px`); });
+  letras.then(arma); new ResizeObserver(arma).observe(W);
+}
+{ const l = $$('#grilla button'); l.forEach(b => { b.setAttribute('aria-pressed', false); b.onclick = () => { l.forEach(x => x.setAttribute('aria-pressed', x === b)); $('#cuenta').textContent = b.dataset.t; }; }); }
+
+// La gata sigue el mouse o el dedo con la cabeza. Son 27 miradas dibujadas y un pestañeo; las comparten la de la portada y la del final.
+const caras = {}, dedo = { x: null, y: null };
+for (const n of ['g14', 'gp', ...[1, 0, 2].flatMap(i => [4, 3, 5, 2, 6, 1, 7, 0, 8].map(j => `g${i}${j}`))]) if (!(n in caras)) { caras[n] = null; const i = new Image(); i.onload = () => i.decode().catch(() => {}).then(() => { caras[n] = i; }); i.src = `fin/${n}.webp`; }
+for (const q of ['pointermove', 'pointerdown']) addEventListener(q, e => { dedo.x = e.clientX; dedo.y = e.clientY; }, { passive: true });
+const corazones = (x, y) => { for (let i = 0; i < 9; i++) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'chispa'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<path d="M12 21C4 15 1.500 11 2.500 7 3.500 3 9 2 12 6.500 15 2 20.500 3 21.500 7 22.500 11 20 15 12 21z"/>'; document.body.append(s); const a = Math.random() * 6.28, d = 60 + Math.random() * 90, z = .5 + Math.random() * .9; s.animate([{ transform: `translate(${x}px,${y}px) scale(0)` }, { transform: `translate(${x + Math.cos(a) * d}px,${y - 50 + Math.sin(a) * d}px) scale(${z})`, offset: .45, easing: 'ease-in' }, { transform: `translate(${x + Math.cos(a) * d * 1.2}px,${y + 60 + Math.sin(a) * d}px) scale(0)` }], { duration: 900 + Math.random() * 400, easing: 'cubic-bezier(.16,1,.3,1)' }).onfinish = () => s.remove(); } };
+const mirona = e => {
+  const b = e.firstElementChild, lona = document.createElement('canvas'), c = lona.getContext('2d'); lona.width = 612; lona.height = 629; let gx = 0, gy = 0, dib = '', parpado = 0;
+  return { cerrar: ms => { parpado = performance.now() + ms; }, cara(t, sube = 0) {
+    const r = e.getBoundingClientRect(), hx = r.left + r.width / 2, hy = r.top + r.height * .3 - sube, solo = dedo.x === null; let x = solo ? Math.sin(t / 1700) * .75 : (dedo.x - hx) / (innerWidth * .38), y = solo ? -.5 : (dedo.y - hy) / (innerHeight * .34);
+    if (sube > r.height * .4) { x = 0; y = 1; }
+    gx += (Math.max(-1, Math.min(1, x)) - gx) * .16; gy += (Math.max(-1, Math.min(1, y)) - gy) * .16; if (t > parpado + 4200) parpado = t + 130;
+    const j = Math.round(4 + gx * 4), i = Math.round(1 + gy), n = t < parpado && i === 1 && Math.abs(j - 4) < 2 ? 'gp' : `g${i}${j}`, im = caras[n] || caras.g14;
+    if (im && n !== dib) { dib = n; c.clearRect(0, 0, 612, 629); c.drawImage(im, 0, 0, 612, 629); if (!lona.isConnected) b.replaceChildren(lona); }
+  } };
+};
+// El final: al llegar abajo caen las letras de WALD y la gata se para arriba de la L. Todo se puede tocar.
+{
+  const fin = $('.fin'), caja = $('.letras'), L = $$('.letra').map((e, i) => ({ e, b: e.firstElementChild, en: .06 + i * .13, y: 0, v: 0, s: 0, w: 0, r: 0, q: 0, esta: true })), G = { e: $('.gatita'), b: $('.gatita b'), en: .62, y: 0, v: 0, s: 0, w: 0, r: 0, q: 0, esta: true };
+  const todos = [...L, G], ele = L[2], ALTO = 13, g = 62; let u = 1, antes = 0; const gata = mirona(G.e);
+  const saltar = (o, f) => { if (o.y < .05) { o.v = f; o.w -= 3; } };
+  if (!quieto) {
+    L.forEach((o, i) => {
+      o.b.onpointerenter = e => { if (e.pointerType === 'mouse') { saltar(o, 8); o.q += (e.offsetX < o.b.offsetWidth / 2 ? 1 : -1) * 60; } };
+      o.b.onclick = () => { saltar(o, 17); L.forEach((p, k) => { if (p !== o) setTimeout(() => saltar(p, 9 - Math.abs(k - i) * 2), 330 + 90 * Math.abs(k - i)); }); };
+    });
+    G.b.onclick = e => { saltar(G, 13); gata.cerrar(420); corazones(e.clientX, e.clientY); };
+    todos.forEach(o => { o.y = ALTO; o.esta = false; });
+  }
+  // cada cosa cae con su peso, rebota y se aplasta
+  const mover = (o, piso, dt) => {
+    if (o.esta) { o.v -= g * dt; o.y += o.v * dt; if (o.y <= 0) { if (o.v < -3) { o.w += Math.min(9, -o.v * .34); o.v *= -.24; } else o.v = 0; o.y = 0; } }
+    else { o.v = 0; o.y += (ALTO - o.y) * Math.min(1, dt * 7); }
+    o.w += (-420 * o.s - 17 * o.w) * dt; o.s += o.w * dt; o.q += (-190 * o.r - 11 * o.q) * dt; o.r += o.q * dt;
+    const s = Math.max(-.2, Math.min(.34, o.s)); o.b.style.transform = `translateY(${-(o.y + piso) * u}px) rotate(${o.r}deg) scale(${1 + s * .55},${1 - s})`; o.b.style.visibility = o.y > ALTO - .4 ? 'hidden' : '';
+  };
+  const paso = t => {
+    requestAnimationFrame(paso); const r = fin.getBoundingClientRect(), dt = Math.min(.034, (t - antes) / 1000); antes = t; if (r.top > innerHeight || r.bottom < 0) return;
+    u = caja.offsetWidth / 15.25; const p = -r.top / (r.height - innerHeight);
+    if (!quieto) {
+      for (const o of todos) o.esta = p >= o.en;
+      for (let k = 0; k < 2; k++) { for (const o of L) mover(o, 0, dt / 2); mover(G, ele.y - .92 * ele.s * (G.y < .3 ? 1 : 0), dt / 2); if (G.w > 6 && !G.dio) { G.dio = 1; ele.w += 5; } if (!G.esta) G.dio = 0; }
+      for (const o of L) o.e.style.setProperty('--s', Math.max(0, 1 - o.y / 5));
+    }
+    gata.cara(t, G.y * u);
+  };
+  requestAnimationFrame(paso);
+}
+
 // Al descargar, explica el aviso de Windows. La descarga sigue sola: el cartel no la frena.
 {
-  const aviso = document.getElementById('aviso');
-  const abrir = bajando => { document.getElementById('bajando').hidden = !bajando; if (!aviso.open) aviso.showModal(); };
-  document.getElementById('bajar').addEventListener('click', () => abrir(true));
-  document.getElementById('porque').onclick = () => abrir(false);
-  document.getElementById('entendido').onclick = () => aviso.close();
+  const aviso = $('#aviso'), abrir = b => { $('#bajando').hidden = !b; if (!aviso.open) aviso.showModal(); };
+  $('#bajar').addEventListener('click', () => abrir(true)); $('#porque').onclick = () => abrir(false); $('#entendido').onclick = () => aviso.close();
   aviso.onclick = e => { if (e.target === aviso) aviso.close(); };
 }
-// Cuántas veces se descargó, según GitHub. Se muestra recién desde 100.
-const duenio = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'SimonvWald';
-fetch(`https://api.github.com/repos/${duenio}/WALD/releases?per_page=100`).then(r => r.ok ? r.json() : []).then(v => {
+// Cuantas veces se descargo, segun GitHub.
+fetch('https://api.github.com/repos/SimonvWald/WALD/releases?per_page=100').then(r => r.ok ? r.json() : []).then(v => {
   const n = v.flatMap(x => x.assets).filter(a => /\.(exe|msi)$/.test(a.name)).reduce((s, a) => s + a.download_count, 0);
-  const p = document.getElementById('bajadas');
-  if (n >= 100) { p.textContent = `${n.toLocaleString('es-AR')} descargas`; p.hidden = false; }
+  if (n >= 100) $('#bajadas').textContent = `Ya van ${n.toLocaleString('es-AR')} descargas.`;
 }).catch(() => {});
+
 </script>
 </body>
 </html>
