@@ -767,5 +767,13 @@
 "{} s",
 "{} min",
 "Abrir en Configuración",
-"Se abrió Configuración de Windows: cambialo ahí"
+"Se abrió Configuración de Windows: cambialo ahí",
+"FPS, color y pantalla verde…",
+"Automáticos",
+"Automática",
+"Resolución",
+"Las opciones aparecen cuando la cámara está andando.",
+"Llegan {} por segundo.",
+"Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.",
+"Es lo máximo que da esta cámara en ese tamaño: {}."
 ]

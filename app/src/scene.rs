@@ -28,7 +28,12 @@ pub enum Source {
     #[serde(rename = "ventana")]
     Window { exe: String, title: String, cursor: bool },
     #[serde(rename = "camara")]
-    Camera { name: String, link: String },
+    Camera {
+        name: String,
+        link: String,
+        #[serde(default, rename = "formato", skip_serializing_if = "CamMode::is_auto")]
+        mode: CamMode,
+    },
     #[serde(rename = "imagen")]
     Image { path: String },
     #[serde(rename = "color")]
@@ -134,7 +139,8 @@ impl Source {
         match self {
             Source::Monitor { index } => format!("pantalla:{index}"),
             Source::Window { exe, title, cursor } => format!("ventana:{exe}:{title}:{cursor}"),
-            Source::Camera { link, .. } => format!("camara:{link}"),
+            Source::Camera { link, mode, .. } if mode.is_auto() => format!("camara:{link}"),
+            Source::Camera { link, mode, .. } => format!("camara:{link}:{}x{}@{}", mode.w, mode.h, mode.fps),
             Source::Image { path } => format!("imagen:{path}"),
             Source::Color { rgba } => format!("color:{rgba:?}"),
             Source::Alerts { style } => format!("alertas:{}", serde_json::to_string(style).unwrap_or_default()),
@@ -348,6 +354,23 @@ pub fn page_size_for(url: &str) -> (u32, u32) {
     let u = url.to_lowercase();
     let i = if u.contains("chat") { 0 } else if u.contains("overlay") { 2 } else { 1 };
     (PAGE_SIZES[i].1, PAGE_SIZES[i].2)
+}
+
+/// Tamaño y cuadros por segundo que se le piden a una cámara. Lo que está en 0 lo elige WALD.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CamMode {
+    #[serde(rename = "ancho")]
+    pub w: u32,
+    #[serde(rename = "alto")]
+    pub h: u32,
+    pub fps: u32,
+}
+
+impl CamMode {
+    pub fn is_auto(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Ajustes de imagen de la cámara, de -100 a 100 (0 = como viene).
@@ -695,8 +718,36 @@ impl Collection {
         self.audio.retain(|a| !gone.contains(&a.id));
     }
 
+    /// Cambia el formato de una cámara en todas las escenas: es un solo aparato y no puede dar dos a la vez.
+    /// `sizes`: medidas de la imagen antes y después, para que no quede estirada ni cambie el recorte.
+    pub fn set_cam_mode(&mut self, cam: &str, mode: CamMode, sizes: Option<((u32, u32), (u32, u32))>) {
+        for i in self.scenes.iter_mut().flat_map(|s| &mut s.items) {
+            let Source::Camera { link, mode: m, .. } = &mut i.source else { continue };
+            if link != cam {
+                continue;
+            }
+            *m = mode;
+            let Some((old, new)) = sizes.filter(|(o, n)| o != n && o.0 > 0 && o.1 > 0) else { continue };
+            let (kx, ky) = (new.0 as f32 / old.0 as f32, new.1 as f32 / old.1 as f32);
+            i.crop = [i.crop[0] * kx, i.crop[1] * ky, i.crop[2] * kx, i.crop[3] * ky];
+            if (kx / ky - 1.0).abs() > 0.01 {
+                let w = (new.0 as f32 - i.crop[0] - i.crop[2]).max(1.0) as u32;
+                let h = (new.1 as f32 - i.crop[1] - i.crop[3]).max(1.0) as u32;
+                i.rect = contain(i.rect, w, h);
+                i.vrect = i.vrect.map(|v| contain(v, w, h));
+            }
+        }
+    }
+
     /// Las cámaras recién agregadas toman los ajustes que ya tenían en otra escena.
     pub fn share_looks(&mut self) {
+        let modes: Vec<(String, CamMode)> = self.scenes.iter().flat_map(|s| &s.items).filter_map(|i| match &i.source {
+            Source::Camera { link, mode, .. } if !mode.is_auto() => Some((link.clone(), *mode)),
+            _ => None,
+        }).collect();
+        for (link, mode) in modes {
+            self.set_cam_mode(&link, mode, None);
+        }
         let set: Vec<(String, CamLook)> = self.scenes.iter().flat_map(|s| &s.items).filter(|i| !i.look.is_neutral()).map(|i| (i.source.key(), i.look)).collect();
         for (key, look) in set {
             self.set_look(&key, look);
@@ -842,7 +893,7 @@ mod tests {
     fn el_juego_entra_debajo_de_lo_demas() {
         const FULL: [f32; 4] = [0.0, 0.0, 1920.0, 1080.0];
         let game = |id| it(id, Source::Window { exe: "juego.exe".into(), title: "J".into(), cursor: false }, FULL, None);
-        let cam = |id, f| it(id, Source::Camera { name: "c".into(), link: "x".into() }, [1400.0, 770.0, 480.0, 270.0], f);
+        let cam = |id, f| it(id, Source::Camera { name: "c".into(), link: "x".into(), mode: CamMode::default() }, [1400.0, 770.0, 480.0, 270.0], f);
         let png = |id| it(id, Source::Image { path: "C:/marco.PNG".into() }, FULL, None);
         let jpg = |id| it(id, Source::Image { path: "C:/fondo.JPG".into() }, FULL, None);
         let ids = |s: &Scene| s.items.iter().map(|i| i.id).collect::<Vec<_>>();
@@ -902,9 +953,41 @@ mod tests {
         assert_eq!((it.crop, it.rect[2]), ([0.0; 4], 100.0));
     }
 
+    /// El formato de la cámara vale en todas las escenas, no la deforma y las escenas viejas se leen igual.
+    #[test]
+    fn el_formato_de_la_camara_vale_en_todas_las_escenas() {
+        let cam = |link: &str, rect: [f32; 4]| Item { id: new_id(), name: "c".into(), source: Source::Camera { name: "c".into(), link: link.into(), mode: CamMode::default() }, visible: true, locked: false, folder: None, rect, crop: [0.0; 4], vrect: None, look: CamLook::default() };
+        let mut col = Collection::default();
+        col.scenes.truncate(1);
+        col.scenes[0].items = vec![cam("a", [100.0, 100.0, 480.0, 270.0]), cam("b", [0.0, 0.0, 480.0, 270.0])];
+        let mut other = col.scenes[0].clone();
+        other.items = vec![cam("a", [0.0, 0.0, 1920.0, 1080.0])];
+        other.items[0].crop = [128.0, 0.0, 0.0, 72.0];
+        col.scenes.push(other);
+        let mode = CamMode { w: 1920, h: 1080, fps: 60 };
+        col.set_cam_mode("a", mode, Some(((1280, 720), (1920, 1080))));
+        assert_eq!(col.scenes[0].items[0].source.key(), "camara:a:1920x1080@60");
+        assert_eq!(col.scenes[0].items[0].rect, [100.0, 100.0, 480.0, 270.0]);
+        assert_eq!(col.scenes[1].items[0].crop, [192.0, 0.0, 0.0, 108.0]);
+        assert_eq!(col.scenes[0].items[1].source.key(), "camara:b");
+        // De 16:9 a 4:3: entra entera en el mismo lugar, sin estirarse.
+        col.set_cam_mode("a", CamMode { w: 640, h: 480, fps: 30 }, Some(((1920, 1080), (640, 480))));
+        let r = col.scenes[0].items[0].rect;
+        assert!((r[2] / r[3] - 4.0 / 3.0).abs() < 0.01 && r[3] == 270.0, "{r:?}");
+        // La misma cámara agregada en otra escena toma el formato elegido.
+        col.scenes[1].items.push(cam("a", [0.0; 4]));
+        col.share_looks();
+        assert!(col.scenes[1].items[1].source.key().ends_with("640x480@30"));
+        // Ida y vuelta por el archivo; sin formato elegido queda como en las versiones anteriores.
+        let s = serde_json::to_string(&col.scenes[0].items).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Item>>(&s).unwrap()[0].source, col.scenes[0].items[0].source);
+        assert_eq!(serde_json::to_string(&Source::Camera { name: "c".into(), link: "x".into(), mode: CamMode::default() }).unwrap(), r#"{"tipo":"camara","name":"c","link":"x"}"#);
+        assert!(serde_json::from_str::<Source>(r#"{"tipo":"camara","name":"c","link":"x"}"#).is_ok());
+    }
+
     #[test]
     fn la_imagen_de_la_camara_vale_en_todas_las_escenas() {
-        let cam = |link: &str| Item { id: new_id(), name: "c".into(), source: Source::Camera { name: "c".into(), link: link.into() }, visible: true, locked: false, folder: None, rect: [0.0; 4], crop: [0.0; 4], vrect: None, look: CamLook::default() };
+        let cam = |link: &str| Item { id: new_id(), name: "c".into(), source: Source::Camera { name: "c".into(), link: link.into(), mode: CamMode::default() }, visible: true, locked: false, folder: None, rect: [0.0; 4], crop: [0.0; 4], vrect: None, look: CamLook::default() };
         let mut col = Collection::default();
         col.scenes[0].items.insert(0, cam("a"));
         // Lo que se guardó antes de la pantalla verde se sigue leyendo, y no se agrega nada si no se usa.
@@ -937,7 +1020,7 @@ mod tests {
     fn el_juego_que_tapa_va_abajo() {
         let it = |id, source: Source, folder| Item { id, name: String::new(), source, visible: true, locked: false, folder, rect: [0.0, 0.0, 1920.0, 1080.0], crop: [0.0; 4], vrect: None, look: Default::default() };
         let game = Source::Window { exe: "juego.exe".into(), title: String::new(), cursor: false };
-        let cam = || Source::Camera { name: String::new(), link: String::new() };
+        let cam = || Source::Camera { name: String::new(), link: String::new(), mode: CamMode::default() };
         let mut s = Scene::new("a");
         s.folders.push(Folder { id: 50, name: String::new(), visible: true, open: true });
         s.items = vec![it(1, game, None), it(2, cam(), None), it(3, cam(), Some(50)), it(4, cam(), Some(50)), it(5, Source::Color { rgba: [0; 4] }, None)];

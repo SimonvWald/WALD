@@ -986,5 +986,13 @@
 "{} s": "{} s",
 "{} min": "{} min",
 "Abrir en Configuración": "Open in Settings",
-"Se abrió Configuración de Windows: cambialo ahí": "Windows Settings opened: change it there"
+"Se abrió Configuración de Windows: cambialo ahí": "Windows Settings opened: change it there",
+"FPS, color y pantalla verde…": "FPS, color and green screen…",
+"Automáticos": "Automatic",
+"Automática": "Automatic",
+"Resolución": "Resolution",
+"Las opciones aparecen cuando la cámara está andando.": "The options appear once the camera is running.",
+"Llegan {} por segundo.": "{} arriving per second.",
+"Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.": "In low light many cameras send fewer frames: try more light.",
+"Es lo máximo que da esta cámara en ese tamaño: {}.": "That is the most this camera gives at that size: {}."
 }

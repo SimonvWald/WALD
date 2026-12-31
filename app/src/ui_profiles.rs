@@ -77,7 +77,7 @@ pub(super) fn build(p: Profile, monitor: u32, cam: Option<&sources::CameraInfo>)
     };
     let camera = |rect: [f32; 4], adjust: bool, fit: &mut Vec<u64>| {
         cam.map(|c| {
-            let it = item(&c.name, Source::Camera { name: c.name.clone(), link: c.link.clone() }, rect);
+            let it = item(&c.name, Source::Camera { name: c.name.clone(), link: c.link.clone(), mode: Default::default() }, rect);
             if adjust {
                 fit.push(it.id);
             }

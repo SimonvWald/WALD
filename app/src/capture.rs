@@ -705,6 +705,11 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                 if failed.get(key).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
                     continue;
                 }
+                // La misma cámara con otro formato: se suelta ya la anterior, si no la nueva la esperaría 5 s.
+                if let Source::Camera { link, .. } = &item.source {
+                    let (auto, other) = (format!("camara:{link}"), format!("camara:{link}:"));
+                    open.retain(|k, o| o.last_used == tick || !(*k == auto || k.starts_with(&other)));
+                }
                 let t0 = std::time::Instant::now();
                 let opened = sources::open(gpu, &item.source);
                 if t0.elapsed().as_millis() > 150 {
@@ -850,7 +855,7 @@ mod tests {
         let quad = Quad::new(&gpu.device).unwrap();
         let half = |x: f32, source: Source| Item { id: 1, name: String::new(), source, visible: true, locked: false, folder: None, rect: [x, 0.0, 960.0, 1080.0], crop: [0.0; 4], vrect: None, look: CamLook { brightness: 50, saturation: -100, ..Default::default() } };
         let color = Source::Color { rgba: [150, 100, 60, 255] };
-        let cam = Source::Camera { name: "c".into(), link: "x".into() };
+        let cam = Source::Camera { name: "c".into(), link: "x".into(), mode: Default::default() };
         let mut scene = Scene::new("s");
         scene.items = vec![half(0.0, cam.clone()), half(960.0, color.clone())];
         let open: HashMap<String, Open> = [&cam, &color].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, &color).unwrap(), last_used: 0, size: None, warned: false })).collect();

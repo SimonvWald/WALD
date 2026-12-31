@@ -1863,6 +1863,70 @@ fn chroma_editor(ui: &mut Ui, chroma: &mut Option<scene::Chroma>) {
 }
 
 /// Brillo, contraste y color de la cámara: filas de la grilla de Propiedades.
+/// Resolución y cuadros por segundo: solo lo que esa cámara ofrece. Devuelve lo elegido, si cambió.
+fn cam_mode_editor(ui: &mut Ui, link: &str, mode: scene::CamMode, t: &Theme) -> Option<scene::CamMode> {
+    let st = sources::cam_state(link).unwrap_or_default();
+    let mut m = mode;
+    let mut sizes: Vec<(u32, u32)> = st.modes.iter().filter(|n| n.h <= 1080 && n.h > 0).map(|n| (n.w, n.h)).collect();
+    sizes.sort_by_key(|s| std::cmp::Reverse(s.0 * s.1));
+    sizes.dedup();
+    let rates = |m: scene::CamMode| {
+        let mut v: Vec<u32> = st.modes.iter().filter(|n| n.fps > 0 && n.h <= 1080 && (m.h == 0 || (n.w, n.h) == (m.w, m.h))).map(|n| n.fps).collect();
+        v.sort_by(|a, b| b.cmp(a));
+        v.dedup();
+        v
+    };
+    ui.label(tr("Resolución"));
+    let shown = if m.h == 0 { tr("Automática").to_string() } else { format!("{} × {}", m.w, m.h) };
+    egui::ComboBox::from_id_salt("cam_size").width(150.0).selected_text(shown).show_ui(ui, |ui| {
+        if ui.selectable_label(m.h == 0, tr("Automática")).clicked() {
+            (m.w, m.h) = (0, 0);
+        }
+        for (w, h) in &sizes {
+            if ui.selectable_label((m.w, m.h) == (*w, *h), format!("{w} × {h}")).clicked() {
+                (m.w, m.h) = (*w, *h);
+            }
+        }
+    });
+    ui.end_row();
+    // Al cambiar de tamaño puede que ya no estén esos cuadros.
+    if m != mode && m.fps > 0 && !rates(m).contains(&m.fps) {
+        m.fps = 0;
+    }
+    ui.label(tr("Cuadros por segundo"));
+    ui.vertical(|ui| {
+        let list = rates(m);
+        let shown = if m.fps == 0 { tr("Automáticos").to_string() } else { m.fps.to_string() };
+        egui::ComboBox::from_id_salt("cam_fps").width(150.0).selected_text(shown).show_ui(ui, |ui| {
+            if ui.selectable_label(m.fps == 0, tr("Automáticos")).clicked() {
+                m.fps = 0;
+            }
+            for f in &list {
+                if ui.selectable_label(m.fps == *f, f.to_string()).clicked() {
+                    m.fps = *f;
+                }
+            }
+        });
+        let small = |s: String| RichText::new(s).size(12.0).color(t.weak);
+        match st.now {
+            None => drop(ui.label(small(tr("Las opciones aparecen cuando la cámara está andando.").into()))),
+            Some(n) => {
+                let real = if st.real > 0.0 { tf!("Llegan {} por segundo.", format!("{:.0}", st.real)) } else { String::new() };
+                ui.label(small(format!("{} × {} · {} fps. {real}", n.w, n.h, n.fps)));
+                if st.real > 0.0 && st.real < n.fps as f32 * 0.8 {
+                    ui.label(RichText::new(tr("Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.")).size(12.0).color(Color32::from_rgb(240, 180, 60)));
+                } else if list.first() == Some(&n.fps) && n.fps < 60 {
+                    ui.label(small(tf!("Es lo máximo que da esta cámara en ese tamaño: {}.", n.fps)));
+                }
+            }
+        }
+    });
+    ui.end_row();
+    // Que se actualice lo que llega aunque no se mueva el mouse.
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    (m != mode).then_some(m)
+}
+
 fn cam_look_editor(ui: &mut Ui, look: &mut scene::CamLook, t: &Theme) {
     let rows: [(&str, &str, &mut i32); 5] = [
         (tr("Brillo"), tr("Más claro o más oscuro"), &mut look.brightness),
@@ -2091,7 +2155,7 @@ impl Vivo {
                 act.push((it.id, 7, None));
             }
             r.context_menu(|ui| {
-                let label = if matches!(it.source, Source::Camera { .. }) { tr("Brillo, color y pantalla verde…") } else { tr("Propiedades") };
+                let label = if matches!(it.source, Source::Camera { .. }) { tr("FPS, color y pantalla verde…") } else { tr("Propiedades") };
                 if ui.button(label).clicked() {
                     act.push((it.id, 7, None));
                     ui.close_menu();
@@ -2876,7 +2940,7 @@ impl Vivo {
         resp.context_menu(|ui| {
             if let Some(id) = self.selected {
                 let camera = matches!(self.item(id).map(|i| &i.source), Some(Source::Camera { .. }));
-                if ui.button(if camera { tr("Brillo, color y pantalla verde…") } else { tr("Propiedades") }).clicked() {
+                if ui.button(if camera { tr("FPS, color y pantalla verde…") } else { tr("Propiedades") }).clicked() {
                     self.props = Some(id);
                     ui.close_menu();
                 }
@@ -3144,7 +3208,7 @@ impl Vivo {
             let src = match d.kind {
                 AddKind::Monitor => Some(Source::Monitor { index: d.monitor }),
                 AddKind::Window => d.window.and_then(|i| self.windows.get(i)).map(|w| Source::Window { exe: w.exe.clone(), title: w.title.clone(), cursor: d.cursor }),
-                AddKind::Camera => d.camera.and_then(|i| self.cameras.get(i)).map(|c| Source::Camera { name: c.name.clone(), link: c.link.clone() }),
+                AddKind::Camera => d.camera.and_then(|i| self.cameras.get(i)).map(|c| Source::Camera { name: c.name.clone(), link: c.link.clone(), mode: Default::default() }),
                 AddKind::Image => Some(Source::Image { path: d.image.clone() }),
                 AddKind::Color => Some(Source::Color { rgba: d.color }),
                 AddKind::Alerts => Some(Source::Alerts { style: Default::default() }),
@@ -3177,6 +3241,7 @@ impl Vivo {
         let mut new_page = None;
         let mut video_sound = None;
         let mut swap = None;
+        let mut cam_mode = None;
         let windows = if matches!(it.source, Source::Window { .. }) { self.open_windows() } else { Vec::new() };
         let old_video = if let Source::Video { path, .. } = &it.source { Some(path.clone()) } else { None };
         let before = format!("{:?}", (&it.rect, &it.crop, &it.source, &it.name, &it.look));
@@ -3199,10 +3264,11 @@ impl Vivo {
                             ui.checkbox(cursor, tr("Mostrar el cursor"));
                             ui.end_row();
                         }
-                        Source::Camera { name, .. } => {
+                        Source::Camera { name, link, mode } => {
                             ui.label(tr("Dispositivo"));
                             ui.label(name.as_str());
                             ui.end_row();
+                            cam_mode = cam_mode_editor(ui, link, *mode, &self.theme);
                             chroma_editor(ui, &mut it.look.chroma);
                             cam_look_editor(ui, &mut it.look, &self.theme);
                         }
@@ -3331,6 +3397,13 @@ impl Vivo {
         });
         if let Some(w) = swap {
             self.swap_window(id, &w);
+            return;
+        }
+        // Como con la ventana: cambia en todas las escenas y la copia `it` queda vieja.
+        if let (Some(mode), Source::Camera { link, .. }) = (cam_mode, &it.source) {
+            let new = sources::cam_state(link).and_then(|s| sources::pick_mode(&s.modes, mode).map(|i| (s.modes[i].w, s.modes[i].h)));
+            self.col.set_cam_mode(link, mode, size.zip(new));
+            self.changed();
             return;
         }
         if let Some((w, h)) = new_page {

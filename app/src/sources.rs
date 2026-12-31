@@ -4,7 +4,7 @@
 use crate::capture::Gpu;
 use crate::gfx;
 use crate::i18n::tr;
-use crate::scene::Source;
+use crate::scene::{CamMode, Source};
 use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,7 +62,7 @@ pub fn open(gpu: &Gpu, source: &Source) -> Result<Box<dyn VideoSource>> {
     Ok(match source {
         Source::Monitor { index } => Box::new(MonitorSource::new(gpu, *index)?),
         Source::Window { exe, title, cursor } => Box::new(WindowSource::new(gpu, exe, title, *cursor)?),
-        Source::Camera { link, name } => Box::new(CameraSource::new(gpu, link, name)?),
+        Source::Camera { link, name, mode } => Box::new(CameraSource::new(gpu, link, name, *mode)?),
         Source::Image { path } if crate::media::is_animated_gif(path) => Box::new(crate::media::GifSource::new(path)),
         Source::Image { path } => Box::new(StaticSource::image(gpu, path)?),
         Source::Text { style } => Box::new(crate::media::TextSource::new(style.clone())),
@@ -858,6 +858,65 @@ pub fn list_cameras() -> Vec<CameraInfo> {
     unsafe { enum_cameras().map(|v| v.into_iter().map(|(i, _)| i).collect()).unwrap_or_default() }
 }
 
+/// Un formato que ofrece la cámara.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Native {
+    pub w: u32,
+    pub h: u32,
+    pub fps: u32,
+    /// Sin comprimir (NV12/YUY2): no hay que decodificar MJPEG.
+    raw: bool,
+}
+
+/// Lo que se sabe de una cámara mientras está abierta, para mostrarlo en sus propiedades.
+#[derive(Clone, Debug, Default)]
+pub struct CamState {
+    pub modes: Vec<Native>,
+    /// El formato con el que se abrió.
+    pub now: Option<Native>,
+    /// Cuadros por segundo que llegan de verdad (0 = todavía no se midió).
+    pub real: f32,
+}
+
+static CAM_STATE: Mutex<Vec<(String, CamState)>> = Mutex::new(Vec::new());
+
+pub fn cam_state(link: &str) -> Option<CamState> {
+    CAM_STATE.lock().unwrap().iter().find(|(l, _)| l == link).map(|(_, s)| s.clone())
+}
+
+fn set_cam_state(link: &str, f: impl FnOnce(&mut CamState)) {
+    let mut all = CAM_STATE.lock().unwrap();
+    let i = all.iter().position(|(l, _)| l == link).unwrap_or_else(|| {
+        all.push((link.to_string(), CamState::default()));
+        all.len() - 1
+    });
+    f(&mut all[i].1);
+}
+
+/// El formato que mejor cumple lo pedido. Si la cámara no tiene justo ese, el más parecido.
+/// Sin pedir nada: 720p a 30 si existe (gasta menos), si no el más grande hasta 1080p.
+pub fn pick_mode(list: &[Native], want: CamMode) -> Option<usize> {
+    let area = |w: u32, h: u32| w as i64 * h as i64;
+    let auto_size = |m: &Native| if m.h == 720 { 0 } else { 100_000_000 - area(m.w, m.h) };
+    let fps_cost = |m: &Native| if want.fps > 0 { (m.fps as i64 - want.fps as i64).abs() } else { 30 - m.fps.min(30) as i64 };
+    let ok = |m: &Native| m.w > 0 && m.h > 0 && (m.h <= 1080 || (m.w, m.h) == (want.w, want.h));
+    let cost = |m: &Native| -> (i64, i64, bool) {
+        if want.h > 0 {
+            let exact = (m.w, m.h) == (want.w, want.h);
+            ((area(m.w, m.h) - area(want.w, want.h)).abs() + !exact as i64, fps_cost(m), !m.raw)
+        } else if want.fps > 0 {
+            (fps_cost(m), auto_size(m), !m.raw)
+        } else {
+            // 100 millones de premio al 720p contra 10 millones por cada cuadro que falta para 30.
+            let small = if m.h == 720 { 0 } else { 100_000_000 };
+            (fps_cost(m) * 10_000_000 + small - area(m.w, m.h), 0, !m.raw)
+        }
+    };
+    let best = |min: u32| list.iter().enumerate().filter(|(_, m)| ok(m) && m.fps >= min).min_by_key(|(_, m)| cost(m)).map(|(i, _)| i);
+    // Eligiendo WALD, nada de menos de 24 cuadros.
+    best(if want.is_auto() { 24 } else { 1 })
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum CamFormat {
     Rgb32,
@@ -885,6 +944,7 @@ pub struct CameraSource {
     failed: Option<String>,
     link: String,
     name: String,
+    mode: CamMode,
     target: Option<(Target, ID3D11RenderTargetView)>,
     planes: Vec<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
     planes_key: (u32, u32, Option<CamFormat>),
@@ -923,7 +983,7 @@ fn subtype_format(g: &windows::core::GUID) -> Option<CamFormat> {
     }
 }
 
-unsafe fn open_reader(link: &str, name: &str) -> Result<(IMFSourceReader, IMFMediaSource, u32, u32, CamFormat)> {
+unsafe fn open_reader(link: &str, name: &str, mode: CamMode) -> Result<(IMFSourceReader, IMFMediaSource, u32, u32, CamFormat)> {
     let cams = enum_cameras()?;
     let (_, act) = cams
         .iter()
@@ -937,36 +997,27 @@ unsafe fn open_reader(link: &str, name: &str) -> Result<(IMFSourceReader, IMFMed
     attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
     let reader = MFCreateSourceReaderFromMediaSource(&source, &attrs)?;
 
-    // Formato nativo: 720p a 30 fps o más si existe, si no el más grande hasta 1080p.
-    // A igual tamaño se prefiere sin comprimir (NV12/YUY2): no hay que decodificar MJPEG.
-    let mut best: Option<(i64, IMFMediaType, Option<CamFormat>)> = None;
+    let (mut types, mut modes) = (Vec::new(), Vec::new());
     let mut i = 0;
     while let Ok(t) = reader.GetNativeMediaType(STREAM, i) {
         i += 1;
         let size = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
-        let (w, h) = ((size >> 32) as i64, (size & 0xffff_ffff) as i64);
+        let (w, h) = ((size >> 32) as u32, (size & 0xffff_ffff) as u32);
         let rate = t.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0);
         let fps = if rate & 0xffff_ffff == 0 { 0.0 } else { (rate >> 32) as f64 / (rate & 0xffff_ffff) as f64 };
-        if w == 0 || h > 1080 || fps < 24.0 {
-            continue;
-        }
         let fmt = t.GetGUID(&MF_MT_SUBTYPE).ok().and_then(|g| subtype_format(&g));
-        let mut score = w * h + (fps.min(30.0) as i64) * 10_000_000;
-        if h == 720 {
-            score += 100_000_000;
-        }
-        if matches!(fmt, Some(CamFormat::Nv12 | CamFormat::Yuy2)) {
-            score += 1;
-        }
-        if best.as_ref().map_or(true, |(s, _, _)| score > *s) {
-            best = Some((score, t, fmt));
-        }
+        modes.push(Native { w, h, fps: fps.round() as u32, raw: matches!(fmt, Some(CamFormat::Nv12 | CamFormat::Yuy2)) });
+        types.push((t, fmt));
     }
+    let best = pick_mode(&modes, mode);
     let mut want = CamFormat::Nv12;
-    if let Some((_, t, fmt)) = &best {
+    if let Some(i) = best {
+        let (t, fmt) = &types[i];
         reader.SetCurrentMediaType(STREAM, None, t)?;
         want = fmt.unwrap_or(CamFormat::Nv12);
     }
+    let now = best.map(|i| modes[i]);
+    set_cam_state(link, |s| *s = CamState { modes, now, real: 0.0 });
     let set = |f: CamFormat| -> windows::core::Result<()> {
         let out = MFCreateMediaType()?;
         out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -1061,7 +1112,7 @@ impl Drop for CamTurn {
 impl CameraSource {
     /// No espera a la cámara: puede tardar varios segundos (o no contestar nunca) y mientras tanto
     /// el resto de la escena se tiene que seguir viendo. Lo que pase llega por `ready`.
-    fn new(_gpu: &Gpu, link: &str, name: &str) -> Result<Self> {
+    fn new(_gpu: &Gpu, link: &str, name: &str, mode: CamMode) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let frame: Arc<Mutex<Option<CamFrame>>> = Arc::new(Mutex::new(None));
         let spare = Arc::new(Mutex::new(Vec::new()));
@@ -1072,7 +1123,7 @@ impl CameraSource {
             std::thread::Builder::new().name("camara".into()).spawn(move || unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 let Some(_turn) = CamTurn::wait(&link, &stop) else { return };
-                let (reader, source, w, h, format) = match open_reader(&link, &name) {
+                let (reader, source, w, h, format) = match open_reader(&link, &name, mode) {
                     Ok(x) => x,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -1083,6 +1134,7 @@ impl CameraSource {
                 let mut waiting = Some(ready_tx);
                 let mut seq = 0u64;
                 let mut errors = 0;
+                let (mut second, mut count) = (std::time::Instant::now(), 0u32);
                 while !stop.load(Ordering::Relaxed) {
                     let mut flags = 0u32;
                     let mut sample = None;
@@ -1110,8 +1162,17 @@ impl CameraSource {
                         continue;
                     }
                     seq += 1;
+                    count += 1;
+                    let took = second.elapsed().as_secs_f32();
+                    if took >= 2.0 {
+                        set_cam_state(&link, |s| s.real = count as f32 / took);
+                        (second, count) = (std::time::Instant::now(), 0);
+                    }
                     if let Some(tx) = waiting.take() {
-                        log::info!("cámara «{name}»: {w}x{h} {format:?}");
+                        // El arranque no cuenta para los cuadros por segundo.
+                        (second, count) = (std::time::Instant::now(), 0);
+                        let fps = cam_state(&link).and_then(|s| s.now).map_or(0, |n| n.fps);
+                        log::info!("cámara «{name}»: {w}x{h} {fps} fps {format:?}");
                         let _ = tx.send(Ok(()));
                     }
                     let old = frame.lock().unwrap().replace(CamFrame { data, w, h, format, seq });
@@ -1123,7 +1184,7 @@ impl CameraSource {
                 lost.store(true, Ordering::Relaxed);
             })?;
         }
-        Ok(Self { stop, lost, frame, spare, ready: Some(ready_rx), since: std::time::Instant::now(), failed: None, link: link.into(), name: name.into(), target: None, planes: Vec::new(), planes_key: (0, 0, None), conv: None, seq: 0 })
+        Ok(Self { stop, lost, frame, spare, ready: Some(ready_rx), since: std::time::Instant::now(), failed: None, link: link.into(), name: name.into(), mode, target: None, planes: Vec::new(), planes_key: (0, 0, None), conv: None, seq: 0 })
     }
 }
 
@@ -1154,7 +1215,7 @@ impl CameraSource {
         } else if self.failed.is_some() && self.since.elapsed().as_secs() >= 3 {
             let failed = self.failed.take();
             let (link, name) = (self.link.clone(), self.name.clone());
-            *self = Self::new(gpu, &link, &name)?;
+            *self = Self::new(gpu, &link, &name, self.mode)?;
             // El aviso queda hasta que la cámara ande.
             self.failed = failed;
         }
@@ -1363,6 +1424,26 @@ mod tests {
         assert!(s.full.is_none(), "al traer imágenes vuelve a la ventana");
     }
 
+    #[test]
+    fn elige_el_formato_de_la_camara() {
+        let n = |w, h, fps, raw| Native { w, h, fps, raw };
+        // Una webcam común: sin comprimir solo da 10 cuadros en 720p.
+        let list = [n(640, 480, 30, true), n(1280, 720, 10, true), n(640, 480, 60, false), n(1280, 720, 30, false), n(1280, 720, 60, false), n(1920, 1080, 30, false), n(3840, 2160, 30, false)];
+        let pick = |w, h, fps| pick_mode(&list, CamMode { w, h, fps }).map(|i| (list[i].w, list[i].h, list[i].fps));
+        assert_eq!(pick(0, 0, 0), Some((1280, 720, 30)));
+        assert_eq!(pick(0, 0, 60), Some((1280, 720, 60)), "solo los cuadros");
+        assert_eq!(pick(1920, 1080, 0), Some((1920, 1080, 30)), "solo el tamaño");
+        assert_eq!(pick(640, 480, 60), Some((640, 480, 60)));
+        assert_eq!(pick(1280, 720, 10), Some((1280, 720, 10)));
+        // Lo que no tiene: lo más parecido.
+        assert_eq!(pick(1280, 720, 50), Some((1280, 720, 60)));
+        assert_eq!(pick(1920, 1080, 60), Some((1920, 1080, 30)));
+        assert_eq!(pick_mode(&[], CamMode::default()), None);
+        assert_eq!(pick_mode(&[n(1280, 720, 10, true)], CamMode::default()), None, "que decida la cámara");
+        // A igualdad, sin comprimir.
+        assert_eq!(pick_mode(&[n(1280, 720, 30, false), n(1280, 720, 30, true)], CamMode::default()), Some(1));
+    }
+
     /// Una cámara ocupada o que no está no frena el dibujo: se abre en su propio hilo.
     #[test]
     #[ignore = "usa la placa de video"]
@@ -1371,7 +1452,7 @@ mod tests {
         // Ocupada: otro la tiene y no la suelta.
         let turn = CamTurn::wait("ocupada", &AtomicBool::new(false)).unwrap();
         let t = std::time::Instant::now();
-        let mut c = CameraSource::new(&gpu, "ocupada", "Prueba").unwrap();
+        let mut c = CameraSource::new(&gpu, "ocupada", "Prueba", CamMode::default()).unwrap();
         for _ in 0..30 {
             assert!(!c.update(&gpu, false).unwrap());
         }
@@ -1379,7 +1460,7 @@ mod tests {
         assert!(t.elapsed().as_millis() < 100, "frenó {:?}", t.elapsed());
         drop(turn);
         // No existe: avisa y sigue probando, sin frenar.
-        let mut c = CameraSource::new(&gpu, "no-existe", "Prueba").unwrap();
+        let mut c = CameraSource::new(&gpu, "no-existe", "Prueba", CamMode::default()).unwrap();
         let (start, mut worst) = (std::time::Instant::now(), std::time::Duration::ZERO);
         while c.warning().is_none() && start.elapsed().as_secs() < 9 {
             let t = std::time::Instant::now();

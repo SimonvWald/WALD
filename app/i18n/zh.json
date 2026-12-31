@@ -986,5 +986,13 @@
 "{} s": "{} 秒",
 "{} min": "{} 分钟",
 "Abrir en Configuración": "在设置中打开",
-"Se abrió Configuración de Windows: cambialo ahí": "已打开 Windows 设置：请在那里更改"
+"Se abrió Configuración de Windows: cambialo ahí": "已打开 Windows 设置：请在那里更改",
+"FPS, color y pantalla verde…": "帧率、颜色和绿幕…",
+"Automáticos": "自动",
+"Automática": "自动",
+"Resolución": "分辨率",
+"Las opciones aparecen cuando la cámara está andando.": "摄像头运行后会显示选项。",
+"Llegan {} por segundo.": "每秒收到 {} 帧。",
+"Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.": "光线不足时，许多摄像头会减少帧数：请增加光线。",
+"Es lo máximo que da esta cámara en ese tamaño: {}.": "这是该摄像头在此尺寸下的最高值：{}。"
 }

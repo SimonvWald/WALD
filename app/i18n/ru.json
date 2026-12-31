@@ -986,5 +986,13 @@
 "{} s": "{} с",
 "{} min": "{} мин",
 "Abrir en Configuración": "Открыть в Параметрах",
-"Se abrió Configuración de Windows: cambialo ahí": "Открыты Параметры Windows: измените там"
+"Se abrió Configuración de Windows: cambialo ahí": "Открыты Параметры Windows: измените там",
+"FPS, color y pantalla verde…": "FPS, цвет и хромакей…",
+"Automáticos": "Автоматически",
+"Automática": "Автоматически",
+"Resolución": "Разрешение",
+"Las opciones aparecen cuando la cámara está andando.": "Варианты появятся, когда камера заработает.",
+"Llegan {} por segundo.": "Приходит {} в секунду.",
+"Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.": "При слабом свете многие камеры дают меньше кадров: добавьте света.",
+"Es lo máximo que da esta cámara en ese tamaño: {}.": "Это максимум этой камеры при таком размере: {}."
 }
