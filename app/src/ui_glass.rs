@@ -98,6 +98,10 @@ pub(super) struct GlassState {
     /// Programas marcados para cerrar en esa ventana.
     pub close_marked: Vec<String>,
     pub capture_hotkey: Option<usize>,
+    /// La tecla apretada mientras se elige, y cuándo se dibujó por última vez la lista de atajos.
+    pub captured: Option<(egui::Modifiers, u32)>,
+    pub capture_seen: Option<Instant>,
+    pub hotkey_hint: &'static str,
     pub hotkeys_applied: Vec<(String, String)>,
     pub hotkey_errors: Vec<String>,
     pub clips: Vec<(Vec<String>, JoinHandle<Result<()>>)>,
@@ -159,8 +163,22 @@ impl Vivo {
     // ----- Atajos, repetición y chat (se atienden en todos los diseños) -----
 
     pub(super) fn tick_extras(&mut self, host: &mut HostInfo) {
+        // Mientras se elige uno, los atajos se sueltan: si no, el que ya está puesto no se podría apretar.
+        if self.glass.capture_hotkey.is_some() && self.glass.capture_seen.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
+            self.glass.capture_hotkey = None; // se cerró la lista sin elegir nada
+        }
+        host.capture = self.glass.capture_hotkey.is_some();
+        self.glass.captured = host.captured.take().filter(|_| host.capture);
+        if host.capture && !self.glass.hotkeys_applied.is_empty() {
+            for id in 1..=self.glass.hotkeys_applied.len() as i32 {
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(self.hwnd, id);
+                }
+            }
+            self.glass.hotkeys_applied.clear();
+        }
         // Atajos globales: se registran cuando cambian.
-        if self.glass.hotkeys_applied != self.settings.hotkeys {
+        if !host.capture && self.glass.hotkeys_applied != self.settings.hotkeys {
             self.glass.hotkey_errors.clear();
             for (i, (action, combo)) in self.settings.hotkeys.iter().enumerate() {
                 let id = i as i32 + 1;
@@ -287,6 +305,16 @@ impl Vivo {
                 }
             }
         });
+        ui.separator();
+        let i = self.settings.hotkeys.iter().position(|h| h.0 == "guardar_repeticion").unwrap_or(0);
+        let key = self.settings.hotkeys.get(i).map(|h| h.1.as_str()).unwrap_or_default();
+        if ui.button(if key.is_empty() { tr("⌨  Poner un atajo").to_string() } else { tf!("⌨  Cambiar el atajo ({})", key) }).clicked() {
+            self.open_settings(7);
+            self.glass.capture_hotkey = Some(i);
+            self.glass.capture_seen = Some(Instant::now());
+            self.glass.hotkey_hint = "";
+            ui.close_menu();
+        }
     }
 
     pub(super) fn save_clip(&mut self) {
@@ -1613,22 +1641,28 @@ impl Vivo {
         ui.label(RichText::new(tr("Funcionan aunque estés dentro del juego. Tocá un atajo y apretá la combinación nueva (Esc cancela).")).size(12.5).color(t.weak));
         // Captura de la combinación nueva.
         if let Some(i) = self.glass.capture_hotkey {
-            let pressed = ui.input(|inp| {
-                inp.events.iter().find_map(|e| match e {
-                    egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
-                    _ => None,
-                })
-            });
-            if let Some((key, m)) = pressed {
-                if key == Key::Escape {
-                    self.glass.capture_hotkey = None;
-                } else if let Some(text) = host::combo_text(m, key) {
-                    if let Some(h) = self.settings.hotkeys.get_mut(i) {
-                        h.1 = text;
+            self.glass.capture_seen = Some(Instant::now());
+            if let Some((m, vk)) = self.glass.captured.take() {
+                const ESC: u32 = 0x1b;
+                match host::combo_text(m, vk) {
+                    _ if vk == ESC => self.glass.capture_hotkey = None,
+                    Ok(text) => {
+                        for (n, h) in self.settings.hotkeys.iter_mut().enumerate() {
+                            if n == i {
+                                h.1 = text.clone();
+                            } else if h.1 == text {
+                                h.1.clear(); // una combinación hace una sola cosa
+                            }
+                        }
+                        self.glass.capture_hotkey = None;
+                        let _ = self.settings.save();
                     }
-                    self.glass.capture_hotkey = None;
-                    let _ = self.settings.save();
+                    Err(host::BadKey::Alone) => self.glass.hotkey_hint = "Esa tecla sola dejaría de andar en los demás programas. Sumale Ctrl o Alt.",
+                    Err(host::BadKey::Unknown) => self.glass.hotkey_hint = "Esa tecla no se puede usar en un atajo. Probá con otra.",
                 }
+            }
+            if self.glass.capture_hotkey.is_none() {
+                self.glass.hotkey_hint = "";
             }
         }
         let mut clear = None;
@@ -1637,9 +1671,12 @@ impl Vivo {
                 let name = config::HOTKEY_ACTIONS.iter().find(|a| a.0 == action).map_or(action.as_str(), |a| tr(a.1));
                 ui.label(name);
                 let capturing = self.glass.capture_hotkey == Some(i);
-                let text = if capturing { tr("Apretá la combinación…").to_string() } else if combo.is_empty() { tr("Sin atajo").to_string() } else { combo.clone() };
+                let held = if capturing { host::mods_text(ui.input(|i| i.modifiers)) } else { String::new() };
+                let text = if !held.is_empty() { held + "…" } else if capturing { tr("Apretá la combinación…").to_string() } else if combo.is_empty() { tr("Sin atajo").to_string() } else { combo.clone() };
                 if ui.add(egui::Button::new(RichText::new(text).color(if capturing { t.accent } else { t.text })).min_size(Vec2::new(150.0, 24.0))).clicked() {
                     self.glass.capture_hotkey = Some(i);
+                    self.glass.capture_seen = Some(Instant::now());
+                    self.glass.hotkey_hint = "";
                 }
                 if !combo.is_empty() && ui.small_button("✕").on_hover_text(tr("Quitar atajo")).clicked() {
                     clear = Some(i);
@@ -1650,6 +1687,9 @@ impl Vivo {
         if let Some(i) = clear {
             self.settings.hotkeys[i].1.clear();
             let _ = self.settings.save();
+        }
+        if !self.glass.hotkey_hint.is_empty() {
+            ui.label(RichText::new(format!("⚠ {}", tr(self.glass.hotkey_hint))).size(12.0).color(Color32::from_rgb(240, 196, 70)));
         }
         for e in &self.glass.hotkey_errors {
             ui.label(RichText::new(format!("⚠ {e}")).size(12.0).color(Color32::from_rgb(240, 196, 70)));

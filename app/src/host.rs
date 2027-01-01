@@ -56,6 +56,9 @@ pub struct HostInfo {
     pub hidden: bool,
     /// Atajos de teclado globales que se apretaron (su número de registro).
     pub hotkeys: Vec<i32>,
+    /// Se está eligiendo un atajo: las teclas no van a la interfaz, la última queda en `captured`.
+    pub capture: bool,
+    pub captured: Option<(Modifiers, u32)>,
 }
 
 struct Painter {
@@ -762,6 +765,12 @@ impl<A: App> Host<A> {
                 let delta = if msg == WM_MOUSEWHEEL { egui::vec2(0.0, d) } else { egui::vec2(-d, 0.0) };
                 self.events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, modifiers: modifiers() });
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR if self.info.capture => {
+                let first = (lp.0 >> 30) & 1 == 0;
+                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && first && !is_modifier(VIRTUAL_KEY(wp.0 as u16)) {
+                    self.info.captured = Some((modifiers(), wp.0 as u32));
+                }
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
                 let pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                 let m = modifiers();
@@ -796,7 +805,9 @@ impl<A: App> Host<A> {
                     char::from_u32(c as u32)
                 };
                 if let Some(ch) = ch {
-                    if !ch.is_control() && !modifiers().ctrl {
+                    // Alt Gr es Ctrl+Alt: con él se escriben «@», «#» y otros.
+                    let m = modifiers();
+                    if !ch.is_control() && (!m.ctrl || m.alt) {
                         self.events.push(Event::Text(ch.to_string()));
                     }
                 }
@@ -1003,7 +1014,7 @@ pub fn run<A: App>(title: &str, device: &ID3D11Device, clear: [f32; 4], make: im
             app,
             ctx,
             painter,
-            info: HostInfo { hwnd, preview: None, vpreview: None, close: false, frame_ms: 33, clear, glass, hidden: false, hotkeys: Vec::new() },
+            info: HostInfo { hwnd, preview: None, vpreview: None, close: false, frame_ms: 33, clear, glass, hidden: false, hotkeys: Vec::new(), capture: false, captured: None },
             events: Vec::new(),
             pointer: None,
             ppp,
@@ -1067,10 +1078,46 @@ pub fn register_hotkey(hwnd: HWND, id: i32, combo: &str) -> bool {
     unsafe { RegisterHotKey(hwnd, id, mods | MOD_NOREPEAT, vk).is_ok() }
 }
 
+/// Teclas que no son una letra, un número ni una F: su nombre en los atajos y si sirven solas, sin
+/// Ctrl ni Alt, porque casi nadie las usa para escribir ni para moverse por un texto.
+const KEYS: &[(VIRTUAL_KEY, &str, bool)] = &[
+    (VK_SPACE, "Espacio", false),
+    (VK_RETURN, "Enter", false),
+    (VK_TAB, "Tab", false),
+    (VK_BACK, "Retroceso", false),
+    (VK_LEFT, "Izquierda", false),
+    (VK_RIGHT, "Derecha", false),
+    (VK_UP, "Arriba", false),
+    (VK_DOWN, "Abajo", false),
+    (VK_HOME, "Inicio", false),
+    (VK_END, "Fin", false),
+    (VK_PRIOR, "RePág", false),
+    (VK_NEXT, "AvPág", false),
+    (VK_INSERT, "Insert", true),
+    (VK_DELETE, "Supr", false),
+    (VK_PAUSE, "Pausa", true),
+    (VK_SCROLL, "BloqDespl", true),
+    (VK_NUMPAD0, "Num0", true),
+    (VK_NUMPAD1, "Num1", true),
+    (VK_NUMPAD2, "Num2", true),
+    (VK_NUMPAD3, "Num3", true),
+    (VK_NUMPAD4, "Num4", true),
+    (VK_NUMPAD5, "Num5", true),
+    (VK_NUMPAD6, "Num6", true),
+    (VK_NUMPAD7, "Num7", true),
+    (VK_NUMPAD8, "Num8", true),
+    (VK_NUMPAD9, "Num9", true),
+    (VK_MULTIPLY, "NumPor", true),
+    (VK_ADD, "NumMás", true),
+    (VK_SUBTRACT, "NumMenos", true),
+    (VK_DIVIDE, "NumDividido", true),
+    (VK_DECIMAL, "NumPunto", true),
+];
+
 pub fn parse_combo(combo: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     let mut mods = HOT_KEY_MODIFIERS(0);
     let mut vk = None;
-    for part in combo.split('+').map(|p| p.trim().to_ascii_uppercase()) {
+    for part in combo.split('+').map(|p| p.trim().to_uppercase()) {
         match part.as_str() {
             "CTRL" | "CONTROL" => mods |= MOD_CONTROL,
             "ALT" => mods |= MOD_ALT,
@@ -1080,36 +1127,110 @@ pub fn parse_combo(combo: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
                 vk = Some(VK_F1.0 as u32 + p[1..].parse::<u32>().unwrap() - 1)
             }
             p if p.len() == 1 && p.chars().all(|c| c.is_ascii_alphanumeric()) => vk = Some(p.as_bytes()[0] as u32),
-            "INICIO" | "HOME" => vk = Some(VK_HOME.0 as u32),
-            "FIN" | "END" => vk = Some(VK_END.0 as u32),
-            "PAUSA" | "PAUSE" => vk = Some(VK_PAUSE.0 as u32),
-            _ => return None,
+            "HOME" => vk = Some(VK_HOME.0 as u32),
+            "END" => vk = Some(VK_END.0 as u32),
+            "PAUSE" => vk = Some(VK_PAUSE.0 as u32),
+            p => vk = Some(KEYS.iter().find(|k| k.1.to_uppercase() == p).map(|k| k.0 .0 as u32).or_else(|| sign_key(p))?),
         }
     }
     vk.map(|v| (mods, v))
 }
 
-/// Arma el texto de un atajo a partir de la tecla apretada en la interfaz.
-pub fn combo_text(m: Modifiers, key: Key) -> Option<String> {
-    let name = key.name();
-    let ok = (name.len() == 1 && name.chars().all(|c| c.is_ascii_alphanumeric())) || (name.starts_with('F') && name[1..].parse::<u32>().is_ok());
-    if !ok {
-        return None;
+/// La tecla de un signo («,», «Ñ», «Más»…), según el teclado que tenga puesto Windows.
+fn sign_key(p: &str) -> Option<u32> {
+    let c = if p == "MÁS" { '+' } else { p.chars().next().filter(|_| p.chars().count() == 1)? };
+    let r = unsafe { VkKeyScanW(u16::try_from(c as u32).ok()?) };
+    (r != -1).then_some(r as u32 & 0xff)
+}
+
+/// Por qué una tecla no sirve para un atajo.
+#[derive(Debug, PartialEq)]
+pub enum BadKey {
+    /// Es para escribir o moverse: sola, dejaría de andar en todos los demás programas.
+    Alone,
+    Unknown,
+}
+
+/// Arma el texto de un atajo a partir de la tecla apretada.
+pub fn combo_text(m: Modifiers, vk: u32) -> Result<String, BadKey> {
+    let (name, alone) = if (VK_F1.0 as u32..=VK_F24.0 as u32).contains(&vk) {
+        (format!("F{}", vk - VK_F1.0 as u32 + 1), true)
+    } else if let Some(k) = KEYS.iter().find(|k| k.0 .0 as u32 == vk) {
+        (k.1.to_string(), k.2)
+    } else if u8::try_from(vk).is_ok_and(|v| v.is_ascii_digit() || v.is_ascii_uppercase()) {
+        ((vk as u8 as char).to_string(), false)
+    } else {
+        // Los signos cambian de tecla según el teclado. Los acentos (bit alto) no se pueden buscar después.
+        let c = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) };
+        let c = char::from_u32(c).filter(|c| !c.is_control() && !c.is_whitespace()).ok_or(BadKey::Unknown)?;
+        (if c == '+' { "Más".to_string() } else { c.to_uppercase().to_string() }, false)
+    };
+    if !alone && !m.ctrl && !m.alt {
+        return Err(BadKey::Alone);
     }
-    let mut s = String::new();
-    if m.ctrl {
-        s += "Ctrl+";
+    let text = mods_text(m) + name.as_str();
+    // Lo que se guarda tiene que volver a ser la misma tecla.
+    if parse_combo(&text).is_some_and(|c| c.1 == vk) {
+        Ok(text)
+    } else {
+        Err(BadKey::Unknown)
     }
-    if m.alt {
-        s += "Alt+";
-    }
-    if m.shift {
-        s += "Shift+";
-    }
-    Some(s + name)
+}
+
+pub fn mods_text(m: Modifiers) -> String {
+    [(m.ctrl, "Ctrl+"), (m.alt, "Alt+"), (m.shift, "Shift+")].iter().filter(|x| x.0).map(|x| x.1).collect()
+}
+
+/// Ctrl, Alt, Shift, Windows y los bloqueos: solos no son un atajo.
+fn is_modifier(vk: VIRTUAL_KEY) -> bool {
+    matches!(vk, VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU | VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK)
 }
 
 /// Le pasa a la interfaz la textura de la vista previa.
 pub fn set_preview(info: &mut HostInfo, srv: Option<ID3D11ShaderResourceView>, w: u32, h: u32) {
     info.preview = srv.map(|s| (s, w, h));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+    /// Todas las letras, los números, las F y las demás teclas se pueden elegir, y lo que se guarda
+    /// vuelve a ser la misma combinación.
+    #[test]
+    fn cualquier_tecla_sirve_para_un_atajo() {
+        let keys = (b'A'..=b'Z').chain(b'0'..=b'9').map(u32::from).chain(VK_F1.0 as u32..=VK_F24.0 as u32).chain(KEYS.iter().map(|k| k.0 .0 as u32));
+        for vk in keys {
+            let text = combo_text(CTRL, vk).unwrap_or_else(|e| panic!("tecla {vk:#x}: {e:?}"));
+            let (m, v) = parse_combo(&text).unwrap();
+            assert_eq!((m, v), (MOD_CONTROL, vk), "{text}");
+        }
+        let all = Modifiers { alt: true, shift: true, ..CTRL };
+        assert_eq!(combo_text(all, b'S' as u32).unwrap(), "Ctrl+Alt+Shift+S");
+        assert_eq!(parse_combo("Ctrl+Alt+Shift+S").unwrap(), (MOD_CONTROL | MOD_ALT | MOD_SHIFT, b'S' as u32));
+        // Los signos, según el teclado de esta PC: los que se aceptan vuelven a ser la misma tecla.
+        for vk in (0xBA..=0xC0).chain(0xDB..=0xDF).chain([0xE2]) {
+            if let Ok(t) = combo_text(CTRL, vk) {
+                assert_eq!(parse_combo(&t).unwrap().1, vk, "{t}");
+            }
+        }
+    }
+
+    #[test]
+    fn una_letra_sola_no_es_un_atajo() {
+        let none = Modifiers::default();
+        let shift = Modifiers { shift: true, ..none };
+        for vk in [b'G' as u32, b'1' as u32, VK_SPACE.0 as u32, VK_RETURN.0 as u32, VK_LEFT.0 as u32] {
+            assert_eq!(combo_text(none, vk), Err(BadKey::Alone));
+            assert_eq!(combo_text(shift, vk), Err(BadKey::Alone));
+        }
+        assert_eq!(combo_text(none, VK_F9.0 as u32).unwrap(), "F9");
+        assert_eq!(combo_text(none, VK_NUMPAD5.0 as u32).unwrap(), "Num5");
+        // Los que ya se podían guardar antes siguen andando.
+        for (t, vk) in [("Alt+F10", VK_F10), ("Ctrl+Alt+M", VK_M), ("Ctrl+Home", VK_HOME), ("Inicio", VK_HOME), ("Pause", VK_PAUSE)] {
+            assert_eq!(parse_combo(t).unwrap().1, vk.0 as u32);
+        }
+    }
 }

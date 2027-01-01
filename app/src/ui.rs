@@ -2726,7 +2726,7 @@ impl Vivo {
                     self.settings.vcam_used = true;
                     let _ = self.settings.save();
                 }
-                self.info(tr("Cámara virtual prendida: en Discord o Zoom elegí la cámara «WALD». Si no aparece, cerrá y volvé a abrir ese programa."));
+                self.info(tr("Cámara virtual prendida: en Discord o Zoom elegí la cámara «WALD». Si no aparece, salí del todo de ese programa (también del ícono al lado del reloj) y volvé a abrirlo."));
             }
             Err(e) => {
                 drop(slot);
