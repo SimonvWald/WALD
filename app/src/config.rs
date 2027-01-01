@@ -133,7 +133,9 @@ pub struct Settings {
     pub replay_secs: u32,
     /// Guardar cada clip también en vertical (el medio de la pantalla, 9:16).
     pub clip_vertical: bool,
-    /// Carpeta de los clips; vacía = «grabaciones» al lado de WALD.
+    /// Carpeta de las grabaciones; vacía = «grabaciones» al lado de WALD.
+    pub recs_dir: String,
+    /// Carpeta de los clips; vacía = la misma de las grabaciones.
     pub clips_dir: String,
     /// Al grabar, guardar también cada audio por separado (un WAV por fuente).
     pub split_tracks: bool,
@@ -218,6 +220,7 @@ impl Default for Settings {
             auto_rules: Vec::new(),
             auto_front: false,
             auto_back: String::new(),
+            recs_dir: String::new(),
             clips_dir: String::new(),
             lang: String::new(),
             update_notice: true,
@@ -262,7 +265,7 @@ pub fn app_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Carpeta de las grabaciones (y de los clips, si no se eligió otra).
+/// Carpeta de las grabaciones si no se eligió otra.
 pub fn rec_dir() -> PathBuf {
     crate::tienda::videos_dir().unwrap_or_else(|| app_dir().join("grabaciones"))
 }
@@ -275,9 +278,18 @@ impl Settings {
     /// Carpeta donde se guardan los clips.
     pub fn clips_folder(&self) -> PathBuf {
         if self.clips_dir.trim().is_empty() {
-            rec_dir()
+            self.recs_folder()
         } else {
             PathBuf::from(self.clips_dir.trim())
+        }
+    }
+
+    /// Carpeta donde se guardan las grabaciones.
+    pub fn recs_folder(&self) -> PathBuf {
+        if self.recs_dir.trim().is_empty() {
+            rec_dir()
+        } else {
+            PathBuf::from(self.recs_dir.trim())
         }
     }
 
@@ -349,6 +361,7 @@ impl Settings {
                 "escena_auto_reglas" => {
                     s.auto_rules = v.split(";;").filter_map(|r| r.split_once("=>")).map(|(e, sc)| (e.trim().to_string(), sc.trim().to_string())).filter(|r| !r.0.is_empty()).collect()
                 }
+                "carpeta_grabaciones" => s.recs_dir = v.to_string(),
                 "carpeta_clips" => s.clips_dir = v.to_string(),
                 "idioma" => s.lang = v.trim().to_string(),
                 "avisar_version" => s.update_notice = b,
@@ -403,7 +416,7 @@ impl Settings {
         t += &format!("lienzo={}\n", self.canvas_h);
         t += &format!("vancho={}\nvalto={}\nvkbps={}\n", self.vwidth, self.vheight, self.vkbps);
         t += &format!("repeticion_seg={}\nrepeticion_auto={}\ntransicion_ms={}\n", self.replay_secs, b(self.replay_auto), self.transition_ms);
-        t += &format!("clip_vertical={}\ncarpeta_clips={}\nidioma={}\npistas_separadas={}\nformato_grabacion={}\n", b(self.clip_vertical), self.clips_dir, self.lang, b(self.split_tracks), self.rec_format);
+        t += &format!("clip_vertical={}\ncarpeta_grabaciones={}\ncarpeta_clips={}\nidioma={}\npistas_separadas={}\nformato_grabacion={}\n", b(self.clip_vertical), self.recs_dir, self.clips_dir, self.lang, b(self.split_tracks), self.rec_format);
         t += &format!("avisar_version={}\ncamara_virtual_usada={}\n", b(self.update_notice), b(self.vcam_used));
         t += &format!("ayuda_mover_vista={}\n", b(self.move_hint_seen));
         let rules: Vec<String> = self.auto_rules.iter().map(|(e, sc)| format!("{e}=>{sc}")).collect();
@@ -448,6 +461,17 @@ pub fn join_url(server: &str, key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::join_url;
+
+    #[test]
+    fn carpeta_de_las_grabaciones() {
+        let mut s = super::Settings::default();
+        assert_eq!((s.recs_folder(), s.clips_folder()), (super::rec_dir(), super::rec_dir()));
+        s.recs_dir = "D:\\mis grabaciones".into();
+        assert_eq!(s.clips_folder(), s.recs_folder(), "sin carpeta propia, los clips van con las grabaciones");
+        // Quien ya había elegido una para los clips sigue igual.
+        let s = super::Settings { clips_dir: "D:\\clips".into(), ..Default::default() };
+        assert_eq!((s.recs_folder(), s.clips_folder()), (super::rec_dir(), "D:\\clips".into()));
+    }
 
     #[test]
     fn kick_server_without_app() {

@@ -432,14 +432,14 @@ impl Vivo {
                     .corner_radius(rr(10.0))
                     .min_size(Vec2::new(w - rw - 6.0, 36.0));
                 let key = self.settings.hotkeys.iter().find(|h| h.0 == "guardar_repeticion").map(|h| h.1.clone()).unwrap_or_default();
-                let tip = tf!("Guarda lo que acaba de pasar ({}) como MP4 en la carpeta «grabaciones»{}{}\nClic derecho: carpeta y duración de los clips", super::glass::dur(secs), if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". La repetición está apagada: el primer clic la prende") });
+                let tip = tf!("Guarda lo que acaba de pasar ({}) como MP4 en la carpeta «{}»{}{}\nClic derecho: carpeta y duración de los clips", super::glass::dur(secs), super::folder_name(&self.settings.clips_folder()), if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". La repetición está apagada: el primer clic la prende") });
                 let r = ui.add(b).on_hover_text(tip);
                 if r.clicked() {
                     self.save_clip();
                 }
                 r.context_menu(|ui| {
                     if ui.button(tr("📂  Abrir la carpeta de clips")).clicked() {
-                        self.open_recordings();
+                        self.open_folder(self.settings.clips_folder());
                         ui.close_menu();
                     }
                     self.clip_length_menu(ui);
@@ -511,8 +511,8 @@ impl Vivo {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
-                let dir = config::rec_dir();
-                if ui.add(egui::Button::new(RichText::new(tr("📂 Clips")).size(12.0).color(t.weak)).frame(false)).on_hover_text(tf!("Clips y grabaciones: {}", dir.display())).clicked() {
+                let dir = self.settings.recs_folder();
+                if ui.add(egui::Button::new(RichText::new(tr("📂 Clips")).size(12.0).color(t.weak)).frame(false)).on_hover_text(tf!("Abrir la carpeta de las grabaciones: {}", dir.display())).clicked() {
                     self.open_recordings();
                 }
                 let st = &self.stats;

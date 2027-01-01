@@ -1142,7 +1142,7 @@ impl Vivo {
         // Siempre a la vista: guarda los últimos N segundos (si la repetición estaba
         // apagada, la prende y desde ese momento empieza a juntar).
         let secs = self.settings.replay_secs;
-        let tip = tf!("Guarda lo que acaba de pasar ({}) como MP4 en la carpeta «grabaciones»{}{}", dur(secs), if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". Ahora la repetición está apagada: el primer clic la prende") });
+        let tip = tf!("Guarda lo que acaba de pasar ({}) como MP4 en la carpeta «{}»{}{}", dur(secs), super::folder_name(&self.settings.clips_folder()), if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) }, if on { "" } else { tr(". Ahora la repetición está apagada: el primer clic la prende") });
         let b = egui::Button::new(RichText::new(tf!("💾 Guardar {}", dur(secs))).strong().color(if on { Color32::from_rgb(14, 16, 30) } else { t.text }))
             .fill(if on { Color32::from_rgb(120, 220, 160) } else { t.widget })
             .corner_radius(rr(14.0))
@@ -1153,7 +1153,7 @@ impl Vivo {
         }
         r.context_menu(|ui| {
             if ui.button(tr("📂  Abrir la carpeta de clips")).clicked() {
-                self.open_recordings();
+                self.open_folder(self.settings.clips_folder());
                 ui.close_menu();
             }
             self.clip_length_menu(ui);
@@ -1490,26 +1490,14 @@ impl Vivo {
                 }
             }
             ui.end_row();
+            ui.label(tr("Carpeta de las grabaciones"));
+            ui.add_enabled_ui(!self.engine.is_recording(), |ui| {
+                ui.vertical(|ui| save |= folder_row(ui, self.hwnd, &self.settings.recs_folder(), &mut self.settings.recs_dir, tr("Volver a «grabaciones»")));
+            });
+            ui.end_row();
             ui.label(tr("Carpeta de los clips"));
             ui.vertical(|ui| {
-                let folder = self.settings.clips_folder();
-                ui.label(RichText::new(folder.display().to_string()).monospace().size(12.0));
-                ui.horizontal(|ui| {
-                    if ui.button(tr("📂  Abrir")).clicked() {
-                        let _ = std::fs::create_dir_all(&folder);
-                        crate::kick_api::open_browser(&folder.to_string_lossy());
-                    }
-                    if ui.button(tr("Cambiar…")).clicked() {
-                        if let Some(p) = crate::host::pick_folder(self.hwnd, &folder.to_string_lossy()) {
-                            self.settings.clips_dir = p;
-                            save = true;
-                        }
-                    }
-                    if !self.settings.clips_dir.is_empty() && ui.button(tr("Volver a «grabaciones»")).clicked() {
-                        self.settings.clips_dir.clear();
-                        save = true;
-                    }
-                });
+                save |= folder_row(ui, self.hwnd, &self.settings.clips_folder(), &mut self.settings.clips_dir, tr("Usar la de las grabaciones"));
             });
             ui.end_row();
             ui.label(tr("Formato al grabar"));
@@ -1695,4 +1683,27 @@ impl Vivo {
             ui.label(RichText::new(format!("⚠ {e}")).size(12.0).color(Color32::from_rgb(240, 196, 70)));
         }
     }
+}
+
+/// Una carpeta que se puede elegir: la muestra, la abre y la cambia. Devuelve si cambió.
+fn folder_row(ui: &mut Ui, hwnd: windows::Win32::Foundation::HWND, folder: &std::path::Path, chosen: &mut String, back: &str) -> bool {
+    let mut changed = false;
+    ui.label(RichText::new(folder.display().to_string()).monospace().size(12.0));
+    ui.horizontal(|ui| {
+        if ui.button(tr("📂  Abrir")).clicked() {
+            let _ = std::fs::create_dir_all(folder);
+            crate::kick_api::open_browser(&folder.to_string_lossy());
+        }
+        if ui.button(tr("Cambiar…")).clicked() {
+            if let Some(p) = crate::host::pick_folder(hwnd, &folder.to_string_lossy()) {
+                *chosen = p;
+                changed = true;
+            }
+        }
+        if !chosen.is_empty() && ui.button(back).clicked() {
+            chosen.clear();
+            changed = true;
+        }
+    });
+    changed
 }

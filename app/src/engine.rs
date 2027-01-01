@@ -170,9 +170,8 @@ fn stamp() -> String {
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
-fn recording_path(prefix: &str, ext: &str) -> Result<String> {
-    let dir = config::rec_dir();
-    std::fs::create_dir_all(&dir).context("no se pudo crear la carpeta de grabaciones")?;
+fn recording_path(dir: &std::path::Path, prefix: &str, ext: &str) -> Result<String> {
+    std::fs::create_dir_all(dir).with_context(|| format!("no se pudo usar la carpeta {}", dir.display()))?;
     Ok(dir.join(format!("{prefix}-{}.{ext}", stamp())).to_string_lossy().into_owned())
 }
 
@@ -395,7 +394,7 @@ impl Engine {
         }
         let path = match path {
             Some(p) => p,
-            None => recording_path("vivo", &s.rec_format)?,
+            None => recording_path(&s.recs_folder(), "vivo", &s.rec_format)?,
         };
         let hub = self.ensure(s, Lane::Main)?;
         let size = self.main.as_ref().map_or((s.width, s.height), |p| (p.width, p.height));

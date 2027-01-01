@@ -623,6 +623,11 @@ fn fmt_time(d: Duration) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// El nombre de una carpeta, para los avisos.
+fn folder_name(dir: &std::path::Path) -> String {
+    dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
 fn short(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
@@ -739,9 +744,9 @@ impl Vivo {
                 self.stopping.push(h);
             }
             self.info(if self.settings.rec_format == "flv" {
-                tr("Grabación guardada en la carpeta «grabaciones»")
+                tf!("Grabación guardada en la carpeta «{}»", folder_name(&self.settings.recs_folder()))
             } else {
-                tr("Grabación guardada. En un momento queda lista en la carpeta «grabaciones»")
+                tf!("Grabación guardada. En un momento queda lista en la carpeta «{}»", folder_name(&self.settings.recs_folder()))
             });
         } else {
             match self.engine.start_record(&self.settings, None) {
@@ -787,7 +792,10 @@ impl Vivo {
     }
 
     fn open_recordings(&mut self) {
-        let dir = config::rec_dir();
+        self.open_folder(self.settings.recs_folder());
+    }
+
+    fn open_folder(&mut self, dir: std::path::PathBuf) {
         let _ = std::fs::create_dir_all(&dir);
         let w: Vec<u16> = dir.to_string_lossy().encode_utf16().chain(Some(0)).collect();
         unsafe {
@@ -4185,7 +4193,7 @@ pub fn run(go_live: bool) -> Result<()> {
         });
     }
     let mut engine = Engine::new(&settings, &col)?;
-    crate::mp4::clean_parts(&config::rec_dir());
+    crate::mp4::clean_parts(&settings.recs_folder());
     if settings.replay_auto {
         if let Err(e) = engine.start_replay(&settings) {
             log::warn!("repetición: {e:#}");
