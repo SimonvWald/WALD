@@ -159,6 +159,8 @@ pub struct Settings {
     pub replay_auto: bool,
     /// Fundido al cambiar de escena, en ms (0 = corte).
     pub transition_ms: u32,
+    /// Modo estudio: se prepara una escena aparte de la que ve la gente.
+    pub studio: bool,
     /// Atajos de teclado (por ejemplo "Alt+F10"); vacío = sin atajo.
     pub hotkeys: Vec<(String, String)>,
     pub dests: Vec<Destination>,
@@ -172,6 +174,7 @@ pub const HOTKEY_ACTIONS: &[(&str, &str)] = &[
     ("mic", "Silenciar / activar micrófono"),
     ("escena_siguiente", "Escena siguiente"),
     ("escena_anterior", "Escena anterior"),
+    ("pasar_al_aire", "Pasar al aire (modo estudio)"),
 ];
 
 pub fn default_hotkeys() -> Vec<(String, String)> {
@@ -182,6 +185,7 @@ pub fn default_hotkeys() -> Vec<(String, String)> {
         ("mic".into(), "Ctrl+Alt+M".into()),
         ("escena_siguiente".into(), String::new()),
         ("escena_anterior".into(), String::new()),
+        ("pasar_al_aire".into(), String::new()),
     ]
 }
 
@@ -228,6 +232,7 @@ impl Default for Settings {
             move_hint_seen: false,
             replay_auto: false,
             transition_ms: 300,
+            studio: false,
             hotkeys: default_hotkeys(),
             dests: Vec::new(),
         }
@@ -369,6 +374,7 @@ impl Settings {
                 "ayuda_mover_vista" => s.move_hint_seen = b,
                 "repeticion_seg" => s.replay_secs = v.parse::<u32>().unwrap_or(30).clamp(5, MAX_REPLAY),
                 "repeticion_auto" => s.replay_auto = b,
+                "modo_estudio" => s.studio = b,
                 "transicion_ms" => s.transition_ms = v.parse::<u32>().unwrap_or(300).min(3000),
                 k if k.starts_with("atajo_") => {
                     let action = &k["atajo_".len()..];
@@ -415,7 +421,7 @@ impl Settings {
         t += &format!("kick_acceso={}\nkick_renovar={}\nkick_vence={}\n", self.kick_access, self.kick_refresh, self.kick_expires);
         t += &format!("lienzo={}\n", self.canvas_h);
         t += &format!("vancho={}\nvalto={}\nvkbps={}\n", self.vwidth, self.vheight, self.vkbps);
-        t += &format!("repeticion_seg={}\nrepeticion_auto={}\ntransicion_ms={}\n", self.replay_secs, b(self.replay_auto), self.transition_ms);
+        t += &format!("repeticion_seg={}\nrepeticion_auto={}\ntransicion_ms={}\nmodo_estudio={}\n", self.replay_secs, b(self.replay_auto), self.transition_ms, b(self.studio));
         t += &format!("clip_vertical={}\ncarpeta_grabaciones={}\ncarpeta_clips={}\nidioma={}\npistas_separadas={}\nformato_grabacion={}\n", b(self.clip_vertical), self.recs_dir, self.clips_dir, self.lang, b(self.split_tracks), self.rec_format);
         t += &format!("avisar_version={}\ncamara_virtual_usada={}\n", b(self.update_notice), b(self.vcam_used));
         t += &format!("ayuda_mover_vista={}\n", b(self.move_hint_seen));

@@ -264,15 +264,25 @@ impl Vivo {
             "escena_siguiente" | "escena_anterior" => {
                 let n = self.col.scenes.len();
                 if n > 1 {
-                    self.col.current = if action == "escena_siguiente" { (self.col.current + 1) % n } else { (self.col.current + n - 1) % n };
-                    self.selected = None;
-                    self.changed();
-                    let name = self.col.scene().name.clone();
+                    // En el modo estudio se cuenta desde la que está al aire.
+                    let now = self.air_scene().id;
+                    let now = self.col.scenes.iter().position(|s| s.id == now).unwrap_or(self.col.current);
+                    self.show_scene(if action == "escena_siguiente" { (now + 1) % n } else { (now + n - 1) % n });
+                    let name = self.air_scene().name.clone();
                     self.info(tf!("Escena: {}", name));
                 }
             }
+            "pasar_al_aire" => self.take(),
             _ => {}
         }
+    }
+
+    /// Abre Ajustes → Atajos, esperando la combinación nueva de esa acción.
+    pub(super) fn choose_hotkey(&mut self, action: &str) {
+        self.open_settings(7);
+        self.glass.capture_hotkey = self.settings.hotkeys.iter().position(|h| h.0 == action);
+        self.glass.capture_seen = Some(Instant::now());
+        self.glass.hotkey_hint = "";
     }
 
     pub(super) fn toggle_replay(&mut self) {
@@ -306,13 +316,9 @@ impl Vivo {
             }
         });
         ui.separator();
-        let i = self.settings.hotkeys.iter().position(|h| h.0 == "guardar_repeticion").unwrap_or(0);
-        let key = self.settings.hotkeys.get(i).map(|h| h.1.as_str()).unwrap_or_default();
+        let key = self.settings.hotkeys.iter().find(|h| h.0 == "guardar_repeticion").map(|h| h.1.clone()).unwrap_or_default();
         if ui.button(if key.is_empty() { tr("⌨  Poner un atajo").to_string() } else { tf!("⌨  Cambiar el atajo ({})", key) }).clicked() {
-            self.open_settings(7);
-            self.glass.capture_hotkey = Some(i);
-            self.glass.capture_seen = Some(Instant::now());
-            self.glass.hotkey_hint = "";
+            self.choose_hotkey("guardar_repeticion");
             ui.close_menu();
         }
     }

@@ -711,9 +711,9 @@ impl Collection {
         }
     }
 
-    /// Saca del mezclador el sonido de los videos que ya no están en ninguna escena.
-    pub fn drop_unused_video_audio(&mut self) {
-        let used = |p: &str| self.scenes.iter().flat_map(|s| &s.items).any(|i| matches!(&i.source, Source::Video { path, .. } if path == p));
+    /// Saca del mezclador el sonido de los videos que ya no están en ninguna escena, ni en la que está al aire.
+    pub fn drop_unused_video_audio(&mut self, air: Option<&Scene>) {
+        let used = |p: &str| self.scenes.iter().chain(air).flat_map(|s| &s.items).any(|i| matches!(&i.source, Source::Video { path, .. } if path == p));
         let gone: Vec<u64> = self.audio.iter().filter(|a| a.kind.video().is_some_and(|p| !used(p))).map(|a| a.id).collect();
         self.audio.retain(|a| !gone.contains(&a.id));
     }
@@ -930,10 +930,14 @@ mod tests {
         c.audio = vec![a(1, AudioKind::Desktop), a(2, k)];
         c.scenes.push(Scene::new("otra"));
         c.scenes.last_mut().unwrap().items.push(it(7, Source::Video { path: "C:\\v\\espera.mp4".into(), looped: true }, [0.0, 0.0, 1920.0, 1080.0], None));
-        c.drop_unused_video_audio();
+        c.drop_unused_video_audio(None);
         assert_eq!(c.audio.len(), 2);
+        // Borrado en la preparación del modo estudio, pero la gente lo sigue viendo: sigue sonando.
+        let air = c.scenes.last().cloned();
         c.scenes.last_mut().unwrap().items.clear();
-        c.drop_unused_video_audio();
+        c.drop_unused_video_audio(air.as_ref());
+        assert_eq!(c.audio.len(), 2);
+        c.drop_unused_video_audio(None);
         assert_eq!(c.audio.iter().map(|a| a.id).collect::<Vec<_>>(), [1]);
     }
 

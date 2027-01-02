@@ -1000,5 +1000,16 @@
 "Las opciones aparecen cuando la cámara está andando.": "The options appear once the camera is running.",
 "Llegan {} por segundo.": "{} arriving per second.",
 "Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.": "In low light many cameras send fewer frames: try more light.",
-"Es lo máximo que da esta cámara en ese tamaño: {}.": "That is the most this camera gives at that size: {}."
+"Es lo máximo que da esta cámara en ese tamaño: {}.": "That is the most this camera gives at that size: {}.",
+"Modo estudio: lo que cambies a la izquierda no lo ve nadie hasta que toques «Pasar al aire»": "Studio mode: nobody sees what you change on the left until you press “Go on air”",
+"La está viendo la gente": "Your viewers are watching this one",
+"Pasar al aire": "Go on air",
+"Pasar al aire (modo estudio)": "Go on air (studio mode)",
+"Modo estudio: a la izquierda preparás la próxima escena sin que nadie la vea y a la derecha ves lo que está al aire": "Studio mode: on the left you prepare the next scene without anyone seeing it, and on the right you see what is on air",
+"◫  Estudio": "◫  Studio",
+"Preparación": "Preview",
+"solo la ves vos": "only you can see it",
+"La gente pasa a ver lo que preparaste a la izquierda": "Your viewers will see what you prepared on the left",
+"Pasar\nal aire  ▶": "Go on\nair  ▶",
+"Al aire": "On air"
 }

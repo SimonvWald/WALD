@@ -395,6 +395,8 @@ struct Playing {
     seen: AtomicI64,
     /// Cambia cuando el video vuelve a empezar o se vuelve a sincronizar.
     turn: AtomicU64,
+    /// Lo ve la gente. En la preparación del modo estudio no suena.
+    air: AtomicBool,
 }
 
 static PLAYING: Mutex<Vec<Arc<Playing>>> = Mutex::new(Vec::new());
@@ -406,7 +408,7 @@ fn playing(path: &str) -> Option<Arc<Playing>> {
     let now = clock::now_hns();
     let list = PLAYING.lock().unwrap();
     list.iter()
-        .filter(|p| p.path == path && p.start.load(Ordering::Relaxed) != i64::MIN && now - p.seen.load(Ordering::Relaxed) < HIDDEN)
+        .filter(|p| p.path == path && p.air.load(Ordering::Relaxed) && p.start.load(Ordering::Relaxed) != i64::MIN && now - p.seen.load(Ordering::Relaxed) < HIDDEN)
         .max_by_key(|p| p.seen.load(Ordering::Relaxed))
         .cloned()
 }
@@ -527,6 +529,8 @@ unsafe fn pcm16(buf: &IMFMediaBuffer) -> Option<Vec<i16>> {
 }
 
 pub struct VideoFileSource {
+    path: String,
+    looped: bool,
     playing: Arc<Playing>,
     stop: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<Frame>>>,
@@ -609,7 +613,7 @@ impl VideoFileSource {
         let stop = Arc::new(AtomicBool::new(false));
         let frame: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
         let error = Arc::new(Mutex::new(None));
-        let playing = Arc::new(Playing { path: path.into(), start: AtomicI64::new(i64::MIN), seen: AtomicI64::new(clock::now_hns()), turn: AtomicU64::new(0) });
+        let playing = Arc::new(Playing { path: path.into(), start: AtomicI64::new(i64::MIN), seen: AtomicI64::new(clock::now_hns()), turn: AtomicU64::new(0), air: AtomicBool::new(true) });
         PLAYING.lock().unwrap().push(playing.clone());
         let thread = {
             let (stop, frame, error, path, play) = (stop.clone(), frame.clone(), error.clone(), path.to_string(), playing.clone());
@@ -679,7 +683,7 @@ impl VideoFileSource {
                 }
             })?
         };
-        Ok(Self { playing, stop, frame, error, thread: Some(thread), seq: 0, tex: None })
+        Ok(Self { path: path.into(), looped, playing, stop, frame, error, thread: Some(thread), seq: 0, tex: None })
     }
 }
 
@@ -694,6 +698,18 @@ impl Drop for VideoFileSource {
 }
 
 impl VideoSource for VideoFileSource {
+    fn on_air(&mut self, on: bool) {
+        if on && !self.playing.air.load(Ordering::Relaxed) {
+            // Recién sale al aire: la gente lo ve desde el principio. El anterior se cierra solo, sin
+            // esperarlo, para no frenar la imagen.
+            if let Ok(new) = Self::new(&self.path, self.looped) {
+                std::mem::replace(self, new).thread = None;
+                return;
+            }
+        }
+        self.playing.air.store(on, Ordering::Relaxed);
+    }
+
     fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
         self.playing.seen.store(clock::now_hns(), Ordering::Relaxed);
         if let Some(e) = self.error.lock().unwrap().clone() {

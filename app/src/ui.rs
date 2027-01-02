@@ -539,6 +539,9 @@ struct Vivo {
     window_list: (Instant, Vec<sources::WindowInfo>),
     /// La vista previa va más lenta a propósito (WALD atrás y sin transmitir).
     preview_saving: bool,
+    /// Modo estudio: lo que ve la gente, tal como estaba al pasarlo al aire. Lo que se edita queda en
+    /// `col` y no sale hasta «Pasar al aire».
+    air: Option<Scene>,
     /// WALD está en modo eficiencia de Windows (mientras jugás sin transmitir).
     eco: bool,
     dirty: Option<Instant>,
@@ -640,10 +643,83 @@ impl Vivo {
     // ----- Sincronización con el motor -----
 
     fn changed(&mut self) {
-        self.col.drop_unused_video_audio();
-        self.engine.video.set_scene(self.col.scene());
+        self.col.drop_unused_video_audio(self.air.as_ref());
+        let video = &self.engine.video;
+        match &self.air {
+            None => {
+                video.set_scene(self.col.scene());
+                video.set_prep(None);
+            }
+            Some(_) => video.set_prep(Some(self.col.scene())),
+        }
+        self.sync_test_alerts();
         *self.engine.audio.sources.lock().unwrap() = std::sync::Arc::new(self.col.audio.clone());
         self.dirty.get_or_insert_with(Instant::now);
+    }
+
+    /// Las alertas de prueba van a la preparación, salvo que sean las mismas que están al aire.
+    fn sync_test_alerts(&self) {
+        let keys = |s: &Scene| -> Vec<String> { s.items.iter().filter(|i| s.shown(i) && matches!(i.source, Source::Alerts { .. })).map(|i| i.source.key()).collect() };
+        let apart = self.air.as_ref().is_some_and(|air| {
+            let air = keys(air);
+            keys(self.col.scene()).iter().any(|k| !air.contains(k))
+        });
+        crate::alerts::TEST_PREP.store(apart, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// La escena que ve la gente.
+    fn air_scene(&self) -> &Scene {
+        self.air.as_ref().unwrap_or_else(|| self.col.scene())
+    }
+
+    /// Modo estudio: lo que se preparó pasa a verlo la gente.
+    fn take(&mut self) {
+        if self.air.is_some() {
+            self.put_on_air(self.col.scene().clone());
+        }
+    }
+
+    fn put_on_air(&mut self, scene: Scene) {
+        let video = &self.engine.video;
+        video.set_scene(&scene);
+        video.take.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.air = Some(scene);
+        self.changed();
+    }
+
+    /// Muestra una escena a la gente: para los atajos, el cambio automático y los plugins. En el modo
+    /// estudio sale al aire sin tocar lo que se está preparando.
+    fn show_scene(&mut self, i: usize) {
+        if self.air.is_some() {
+            self.put_on_air(self.col.scenes[i].clone());
+        } else {
+            self.col.current = i;
+            self.selected = None;
+            self.changed();
+        }
+    }
+
+    fn set_studio(&mut self, on: bool) {
+        if on == self.air.is_some() {
+            return;
+        }
+        if on {
+            self.air = Some(self.col.scene().clone());
+            self.info(tr("Modo estudio: lo que cambies a la izquierda no lo ve nadie hasta que toques «Pasar al aire»"));
+        } else {
+            self.message = None;
+            // La gente sigue viendo la misma escena.
+            let id = self.air.take().map(|s| s.id);
+            if let Some(i) = self.col.scenes.iter().position(|s| Some(s.id) == id) {
+                if self.col.current != i {
+                    self.col.current = i;
+                    self.selected = None;
+                }
+            }
+        }
+        self.settings.studio = on;
+        let _ = self.settings.save();
+        self.changed();
     }
 
     fn save_now(&mut self) {
@@ -1998,6 +2074,11 @@ impl Vivo {
                 let sel = i == self.col.current;
                 let name = self.col.scenes[i].name.clone();
                 let r = row_button(ui, ui.available_width(), RichText::new(name).color(t.text), sel);
+                let on_air = self.air.as_ref().is_some_and(|a| a.id == self.col.scenes[i].id);
+                if on_air {
+                    ui.painter().circle_filled(Pos2::new(r.rect.right() - 11.0, r.rect.center().y), 4.0, t.live);
+                }
+                let r = if on_air { r.on_hover_text(tr("La está viendo la gente")) } else { r };
                 if r.clicked() {
                     action = Some((i, 0));
                 }
@@ -2005,6 +2086,10 @@ impl Vivo {
                     action = Some((i, 1));
                 }
                 r.context_menu(|ui| {
+                    if self.air.is_some() && ui.button(tr("Pasar al aire")).clicked() {
+                        action = Some((i, 4));
+                        ui.close_menu();
+                    }
                     if ui.button(tr("Renombrar")).clicked() {
                         action = Some((i, 1));
                         ui.close_menu();
@@ -2030,6 +2115,7 @@ impl Vivo {
                 Some((i, 1)) => self.rename = Some(Rename::Scene(i, self.col.scenes[i].name.clone())),
                 Some((i, 2)) => self.duplicate_scene(i),
                 Some((i, 3)) => self.remove_scene(i),
+                Some((i, 4)) => self.show_scene(i),
                 Some((_, 9)) => {
                     if let Some(Rename::Scene(i, text)) = self.rename.take() {
                         if !text.trim().is_empty() {
@@ -2797,7 +2883,7 @@ impl Vivo {
         let resp = ui.allocate_rect(avail, Sense::click_and_drag());
         let painter = ui.painter_at(avail);
         painter.rect_filled(rect, rr(0.0), Color32::BLACK);
-        painter.image(TextureId::User(1), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        painter.image(TextureId::User(if self.air.is_some() { 3 } else { 1 }), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         let scale = w / BASE_W as f32;
         let to_screen = |x: f32, y: f32| Pos2::new(rect.left() + x * scale, rect.top() + y * scale);
         let to_canvas = |p: Pos2| Pos2::new((p.x - rect.left()) / scale, (p.y - rect.top()) / scale);
@@ -4059,6 +4145,7 @@ impl Vivo {
         }
         host::set_preview(host, self.engine.video.preview.lock().unwrap().clone(), BASE_W, BASE_H);
         host.vpreview = self.engine.video.vpreview.lock().unwrap().clone();
+        host.prep = self.engine.video.prep_views.lock().unwrap().clone();
         let bg = self.theme.bg;
         host.clear = if let Some(t) = &self.themes.active {
             t.clear()
@@ -4193,6 +4280,10 @@ pub fn run(go_live: bool) -> Result<()> {
         });
     }
     let mut engine = Engine::new(&settings, &col)?;
+    let air = settings.studio.then(|| col.scene().clone());
+    if air.is_some() {
+        engine.video.set_prep(Some(col.scene()));
+    }
     crate::mp4::clean_parts(&settings.recs_folder());
     if settings.replay_auto {
         if let Err(e) = engine.start_replay(&settings) {
@@ -4247,6 +4338,7 @@ pub fn run(go_live: bool) -> Result<()> {
             swap_box: HashMap::new(),
             window_list: (Instant::now(), Vec::new()),
             preview_saving: false,
+            air,
             eco: false,
             dirty: None,
             message: None,

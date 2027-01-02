@@ -79,6 +79,10 @@ pub struct Alert {
 /// Cola para la fuente del video y lista para la interfaz.
 static QUEUE: Mutex<VecDeque<Alert>> = Mutex::new(VecDeque::new());
 static FEED: Mutex<VecDeque<Alert>> = Mutex::new(VecDeque::new());
+/// Las de prueba, cuando se están acomodando alertas en la preparación del modo estudio.
+static TESTS: Mutex<VecDeque<Alert>> = Mutex::new(VecDeque::new());
+/// Las pruebas van a la preparación: las alertas de ahí no son las que están al aire.
+pub static TEST_PREP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn push(a: Alert) {
     log::info!("alerta: {} {} {}", a.kind.title(), a.user, a.detail);
@@ -112,7 +116,14 @@ pub fn test_kind(kind: Kind) {
         Kind::Kicks => tr("mandó 100 Kicks"),
         Kind::Reward => tr("canjeó Hidratate"),
     };
-    push(Alert { kind, user: "UsuarioDePrueba".into(), detail: detail.into() });
+    let a = Alert { kind, user: "UsuarioDePrueba".into(), detail: detail.into() };
+    if TEST_PREP.load(std::sync::atomic::Ordering::Relaxed) {
+        let mut q = TESTS.lock().unwrap();
+        q.clear();
+        q.push_back(a);
+    } else {
+        push(a);
+    }
 }
 
 /// Traduce un evento del websocket de Kick. Los nombres los usa la web de Kick (no son una API
@@ -599,6 +610,7 @@ pub struct AlertSource {
     current: Option<Showing>,
     shown_alpha: f32,
     scratch: Vec<u8>,
+    air: bool,
 }
 
 struct Showing {
@@ -619,7 +631,7 @@ impl AlertSource {
             gif_for(g);
         }
         // Los cambios de alfa se suben con UpdateSubresource, así que la textura es DEFAULT.
-        Ok(Self { style, srv: gfx::srv(&gpu.device, &tex)?, tex, tex_h, current: None, shown_alpha: -1.0, scratch: Vec::new() })
+        Ok(Self { style, srv: gfx::srv(&gpu.device, &tex)?, tex, tex_h, current: None, shown_alpha: -1.0, scratch: Vec::new(), air: true })
     }
 
     /// Sube un rectángulo de píxeles (BGRA) multiplicando el alfa.
@@ -635,6 +647,10 @@ impl AlertSource {
 }
 
 impl VideoSource for AlertSource {
+    fn on_air(&mut self, on: bool) {
+        self.air = on;
+    }
+
     fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
         let hold = self.style.secs.clamp(1.0, 30.0);
         let done = self.current.as_ref().is_some_and(|c| c.start.elapsed() > Duration::from_secs_f32(hold + 2.0 * FADE));
@@ -643,13 +659,17 @@ impl VideoSource for AlertSource {
                 stop_sound();
             }
             loop {
-                let Some(a) = QUEUE.lock().unwrap().pop_front() else { break };
+                // Una alerta de verdad es para la gente: la preparación no se la queda.
+                let queue = if self.air { &QUEUE } else { &TESTS };
+                let Some(a) = queue.lock().unwrap().pop_front() else { break };
                 let k = a.kind.index();
                 // Los tipos apagados en los ajustes se saltean.
                 if !self.style.events[k] {
                     continue;
                 }
-                if self.style.sound {
+                // En la preparación no suena: la gente lo escucharía por «Sonido del escritorio».
+                let sound = self.style.sound && self.air;
+                if sound {
                     play_sound(&self.style.sounds[k], self.style.volume);
                 }
                 let gif_path = if self.tex_h > CARD_H { self.style.gifs[k].trim().to_string() } else { String::new() };
@@ -659,7 +679,7 @@ impl VideoSource for AlertSource {
                     gif: gif_for(&gif_path),
                     gif_path,
                     gif_frame: None,
-                    custom_sound: self.style.sound && !self.style.sounds[k].trim().is_empty(),
+                    custom_sound: sound && !self.style.sounds[k].trim().is_empty(),
                 });
                 self.shown_alpha = -1.0;
                 // Se limpia el lugar del GIF (puede haber quedado el de la alerta anterior).

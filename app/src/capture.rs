@@ -201,6 +201,12 @@ pub struct Shared {
     /// El lienzo, para la vista previa de la interfaz (lo lee directo, sin copia: los dos dibujan
     /// bajo el mismo candado).
     pub preview: Mutex<Option<ID3D11ShaderResourceView>>,
+    /// Modo estudio: la escena que se está preparando. Se dibuja aparte y nunca sale de la ventana.
+    pub prep: Mutex<Option<Arc<Scene>>>,
+    /// Los lienzos de la preparación: horizontal y vertical.
+    pub prep_views: Mutex<[Option<ID3D11ShaderResourceView>; 2]>,
+    /// Lo preparado acaba de pasar al aire: se funde aunque sea la misma escena con cambios.
+    pub take: AtomicBool,
     /// La ventana se ve. Si no se ve y no se transmite, no se captura ni se dibuja nada.
     pub watching: AtomicBool,
     /// Sube cada vez que el lienzo se vuelve a dibujar (si no subió, la vista previa sigue igual).
@@ -232,6 +238,9 @@ impl Shared {
             idle_fps: AtomicU32::new(30),
             side: AtomicU32::new(BASE_H),
             preview: Mutex::new(None),
+            prep: Mutex::new(None),
+            prep_views: Mutex::new([None, None]),
+            take: AtomicBool::new(false),
             watching: AtomicBool::new(true),
             drawn: AtomicU64::new(0),
             sizes: Mutex::new(HashMap::new()),
@@ -242,6 +251,11 @@ impl Shared {
 
     pub fn set_scene(&self, scene: &Scene) {
         *self.scene.lock().unwrap() = Arc::new(scene.clone());
+    }
+
+    /// La escena en preparación; None apaga el modo estudio.
+    pub fn set_prep(&self, scene: Option<&Scene>) {
+        *self.prep.lock().unwrap() = scene.map(|s| Arc::new(s.clone()));
     }
 }
 
@@ -395,6 +409,10 @@ struct Open {
     size: Option<(u32, u32)>,
     /// Ya se avisó el problema que cuenta la fuente.
     warned: bool,
+    /// Está en la escena que ve la gente (si no, solo en la preparación).
+    air: bool,
+    /// Trajo algo nuevo en esta vuelta.
+    fresh: bool,
 }
 
 /// La escena con las claves de sus fuentes ya armadas: armarlas cuesta (los textos y las alertas
@@ -410,7 +428,34 @@ impl Plan {
         let items = scene.items.iter().enumerate().filter(|(_, i)| scene.shown(i)).map(|(n, i)| (n, i.source.key())).collect();
         Self { scene, items }
     }
+
+    /// El plan de la preparación. Una cámara no puede dar dos formatos a la vez: mientras la misma
+    /// esté al aire con otro, se usa la del aire.
+    fn prep(scene: Arc<Scene>, air: &Plan) -> Self {
+        let mut p = Self::new(scene);
+        for (n, key) in &mut p.items {
+            let Source::Camera { link, .. } = &p.scene.items[*n].source else { continue };
+            let same = |(m, _): &&(usize, String)| matches!(&air.scene.items[*m].source, Source::Camera { link: l, .. } if l == link);
+            if let Some((_, k)) = air.items.iter().find(same) {
+                key.clone_from(k);
+            }
+        }
+        p
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.items.iter().any(|(_, k)| k == key)
+    }
 }
+
+/// Los lienzos de la preparación del modo estudio. Existen solo mientras está prendido.
+struct Prep {
+    main: Canvas,
+    vert: Option<Canvas>,
+}
+
+/// Cada cuánto se dibuja la preparación, como mucho: 30 veces por segundo, aunque el vivo vaya a 60.
+const PREP_STEP: i64 = 10_000_000 / 30;
 
 /// Un lienzo (horizontal o vertical) y su conversión a NV12.
 struct Canvas {
@@ -644,6 +689,10 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
     let mut fade_start: Option<std::time::Instant> = None;
     let mut plan = Plan::new(shared.scene.lock().unwrap().clone());
     let mut cam_out: Option<CamOut> = None;
+    let mut prep_plan: Option<Plan> = None;
+    let mut prep: Option<Prep> = None;
+    let (mut prep_dirty, mut prep_due) = (true, 0i64);
+    let mut asked: HashMap<String, std::time::Instant> = HashMap::new();
     // Hay que volver a dibujar aunque ninguna fuente traiga algo nuevo.
     let mut dirty = true;
 
@@ -666,6 +715,15 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                 let scene = scene.clone();
                 plan = Plan::new(scene);
                 dirty = true;
+                prep_plan = None;
+            }
+        }
+        match &*shared.prep.lock().unwrap() {
+            None => prep_plan = None,
+            Some(s) if prep_plan.as_ref().is_some_and(|p| Arc::ptr_eq(s, &p.scene)) => {}
+            Some(s) => {
+                prep_plan = Some(Plan::prep(s.clone(), &plan));
+                prep_dirty = true;
             }
         }
         let cursor = shared.cursor.load(Ordering::Relaxed);
@@ -678,6 +736,7 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
             *shared.vpreview.lock().unwrap() = None;
             (main, vert, cam_out, side) = (c, None, None, want_side);
             (last_scene, fade_start, dirty) = (None, None, true);
+            prep = None;
         }
 
         // El lienzo vertical existe solo mientras se usa (vista previa o un destino vertical).
@@ -692,6 +751,27 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
             vert = None;
         }
 
+        if prep_plan.is_none() && prep.take().is_some() {
+            *shared.prep_views.lock().unwrap() = [None, None];
+        }
+        let want_pvert = shared.vertical.load(Ordering::Relaxed);
+        if prep_plan.is_some() && prep.as_ref().is_none_or(|p| p.vert.is_some() != want_pvert) && failed.get("").is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(3)) {
+            // Sin memoria de video para la preparación, el vivo sigue igual.
+            let canvases = || -> Result<_> { Ok((Canvas::new(gpu, false, side)?, if want_pvert { Some(Canvas::new(gpu, true, side)?) } else { None })) };
+            match canvases() {
+                Ok(((main, h), vert)) => {
+                    let (vert, v) = vert.unzip();
+                    *shared.prep_views.lock().unwrap() = [Some(h), v];
+                    prep = Some(Prep { main, vert });
+                    prep_dirty = true;
+                }
+                Err(e) => {
+                    log::warn!("modo estudio: {e:#}");
+                    failed.insert(String::new(), std::time::Instant::now());
+                }
+            }
+        }
+
         // Nadie mira la ventana y no se transmite ni se graba: las capturas descansan (Windows deja
         // de copiar la pantalla para WALD) y no se dibuja nada.
         let rest = !cam
@@ -699,8 +779,10 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
             && [&shared.sink, &shared.vsink, &shared.csink].iter().all(|s| s.lock().unwrap().is_none());
 
         // Abre lo que falta (reintenta cada 3 s lo que falló) y actualiza cada fuente una vez.
-        for (n, key) in &plan.items {
-            let item = &plan.scene.items[*n];
+        // Primero lo que está al aire. La preparación, solo mientras se ve la ventana.
+        let shown = prep_plan.as_ref().filter(|_| shared.watching.load(Ordering::Relaxed));
+        for (p, n, key) in std::iter::once(&plan).chain(shown).flat_map(|p| p.items.iter().map(move |(n, key)| (p, n, key))) {
+            let item = &p.scene.items[*n];
             if !open.contains_key(key) {
                 if failed.get(key).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
                     continue;
@@ -710,21 +792,32 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                     let (auto, other) = (format!("camara:{link}"), format!("camara:{link}:"));
                     open.retain(|k, o| o.last_used == tick || !(*k == auto || k.starts_with(&other)));
                 }
+                if !sources::ready(&item.source, *asked.entry(key.clone()).or_insert_with(std::time::Instant::now)) {
+                    continue;
+                }
+                asked.remove(key);
                 let t0 = std::time::Instant::now();
                 let opened = sources::open(gpu, &item.source);
                 if t0.elapsed().as_millis() > 150 {
                     log::warn!("«{}» tardó {} ms en abrir y frenó la imagen", item.source.kind_label(), t0.elapsed().as_millis());
                 }
                 match opened {
-                    Ok(src) => {
+                    Ok(mut src) => {
                         failed.remove(key);
                         shared.errors.lock().unwrap().remove(key);
-                        open.insert(key.clone(), Open { src, last_used: 0, size: None, warned: false });
-                        dirty = true;
+                        let air = plan.has(key);
+                        if !air {
+                            src.on_air(false);
+                        }
+                        open.insert(key.clone(), Open { src, last_used: 0, size: None, warned: false, air, fresh: false });
+                        (dirty, prep_dirty) = (true, true);
                     }
                     Err(e) => {
-                        log::warn!("{}: {e:#}", item.name);
-                        shared.errors.lock().unwrap().insert(key.clone(), format!("{e:#}"));
+                        // Se reintenta cada 3 s: se anota solo cuando cambia.
+                        let why = format!("{e:#}");
+                        if shared.errors.lock().unwrap().insert(key.clone(), why.clone()).as_ref() != Some(&why) {
+                            log::warn!("{}: {why}", item.name);
+                        }
                         failed.insert(key.clone(), std::time::Instant::now());
                         continue;
                     }
@@ -733,11 +826,17 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
             let o = open.get_mut(key).unwrap();
             if o.last_used != tick {
                 o.last_used = tick;
+                o.fresh = false;
+                let air = plan.has(key);
+                if air != o.air {
+                    o.air = air;
+                    o.src.on_air(air);
+                }
                 if rest && o.src.rest() {
                     continue;
                 }
                 match o.src.update(gpu, cursor) {
-                    Ok(changed) => dirty |= changed,
+                    Ok(changed) => o.fresh = changed,
                     Err(e) => log::debug!("{}: {e:#}", item.name),
                 }
                 let warning = o.src.warning();
@@ -756,6 +855,9 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                 }
             }
         }
+        let fresh = |p: &Plan| p.items.iter().any(|(_, k)| open.get(k).is_some_and(|o| o.fresh && o.last_used == tick));
+        dirty |= fresh(&plan);
+        prep_dirty |= shown.is_some_and(fresh);
         // Cierra lo que no se usa hace más de 5 s (por ejemplo, la cámara de otra escena).
         let keep = (5 * fps) as u64;
         open.retain(|_, o| tick - o.last_used < keep);
@@ -766,7 +868,7 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
         }
         if rest {
             // Al volver se dibuja todo de nuevo, sin fundido.
-            dirty = true;
+            (dirty, prep_dirty) = (true, true);
             last_scene = None;
             fade_start = None;
             main.scaler = None;
@@ -778,7 +880,8 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
             let trans_ms = shared.transition_ms.load(Ordering::Relaxed);
             // Solo el dibujo va bajo el candado: abrir fuentes o crear recursos no frena a la interfaz ni al encoder.
             let gpu_lock = gfx::GpuLock::new(&gpu.device);
-            if last_scene.is_some_and(|s| s != plan.scene.id) && trans_ms > 0 {
+            let take = shared.take.swap(false, Ordering::Relaxed);
+            if last_scene.is_some_and(|s| take || s != plan.scene.id) && trans_ms > 0 {
                 // Cambió la escena: se guarda el último cuadro para fundirlo con la nueva.
                 // Si no hay memoria para la copia, el cambio es directo (sin fundido).
                 let ok = main.keep_for_fade(gpu).and_then(|_| vert.as_mut().map_or(Ok(()), |v| v.keep_for_fade(gpu)));
@@ -823,8 +926,19 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
                     }
                 }
             }
+            // La preparación va después de mandar el cuadro del vivo, para no demorarlo.
+            let mut drew = dirty;
+            if let (true, Some(p), Some(c)) = (prep_dirty && now >= prep_due, shown, &prep) {
+                c.main.draw(gpu, &quad, p, &open, None);
+                if let Some(v) = &c.vert {
+                    v.draw(gpu, &quad, p, &open, None);
+                }
+                // Con margen: un cuadro que llega apenas antes no se saltea.
+                (prep_dirty, prep_due, drew) = (false, now + PREP_STEP * 3 / 4, true);
+                shared.drawn.fetch_add(1, Ordering::Relaxed);
+            }
             // Manda los comandos a la GPU ya: si no, el encoder espera el siguiente lote.
-            if dirty {
+            if drew {
                 unsafe { gpu.context.Flush() };
             }
             dirty = false;
@@ -838,12 +952,31 @@ pub fn run(gpu: &Gpu, shared: &Shared) -> Result<()> {
     }
     *shared.preview.lock().unwrap() = None;
     *shared.vpreview.lock().unwrap() = None;
+    *shared.prep_views.lock().unwrap() = [None, None];
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La preparación del modo estudio no le cambia el formato a una cámara que está al aire.
+    #[test]
+    fn preparar_no_toca_la_camara_al_aire() {
+        use crate::scene::{CamMode, Item};
+        let cam = |link: &str, fps: u32| Source::Camera { name: link.into(), link: link.into(), mode: CamMode { w: 1280, h: 720, fps } };
+        let scene = |cams: &[Source]| {
+            let mut s = Scene::new("s");
+            s.items = cams.iter().map(|c| Item { id: 1, name: String::new(), source: c.clone(), visible: true, locked: false, folder: None, rect: [0.0; 4], crop: [0.0; 4], vrect: None, look: Default::default() }).collect();
+            Arc::new(s)
+        };
+        let air = Plan::new(scene(&[cam("a", 30)]));
+        let prep = Plan::prep(scene(&[cam("a", 60), cam("b", 60)]), &air);
+        assert_eq!(prep.items[0].1, air.items[0].1, "la misma cámara va con el formato del aire");
+        assert_eq!(prep.items[1].1, cam("b", 60).key());
+        // Al pasarla al aire, manda el formato nuevo.
+        assert_eq!(Plan::new(prep.scene.clone()).items[0].1, cam("a", 60).key());
+    }
 
     /// En la escena, los ajustes de imagen cambian la cámara y nada más. Usa la placa de verdad.
     #[test]
@@ -858,7 +991,7 @@ mod tests {
         let cam = Source::Camera { name: "c".into(), link: "x".into(), mode: Default::default() };
         let mut scene = Scene::new("s");
         scene.items = vec![half(0.0, cam.clone()), half(960.0, color.clone())];
-        let open: HashMap<String, Open> = [&cam, &color].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, &color).unwrap(), last_used: 0, size: None, warned: false })).collect();
+        let open: HashMap<String, Open> = [&cam, &color].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, &color).unwrap(), last_used: 0, size: None, warned: false, air: true, fresh: false })).collect();
         canvas.draw(&gpu, &quad, &Plan::new(Arc::new(scene)), &open, None);
         let px = |x: u32| unsafe {
             let mut d = D3D11_TEXTURE2D_DESC::default();
@@ -892,7 +1025,7 @@ mod tests {
         let (a, b) = (color(200), color(20));
         let mut scene = Scene::new("s");
         scene.items = vec![item(&a, [1400.0, 770.0, 480.0, 270.0]), item(&b, [0.0, 0.0, 1920.0, 1080.0])];
-        let open: HashMap<String, Open> = [&a, &b].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, s).unwrap(), last_used: 0, size: None, warned: false })).collect();
+        let open: HashMap<String, Open> = [&a, &b].into_iter().map(|s| (s.key(), Open { src: sources::open(&gpu, s).unwrap(), last_used: 0, size: None, warned: false, air: true, fresh: false })).collect();
         let plan = Plan::new(Arc::new(scene));
         for (vertical, side) in [(false, 1080), (false, 720), (true, 720)] {
             let (c, _) = Canvas::new(&gpu, vertical, side).unwrap();

@@ -79,10 +79,8 @@ impl Vivo {
         self.auto.active = matched;
         let Some(name) = target else { return };
         if let Some(i) = self.col.scenes.iter().position(|s| s.name == name) {
-            if self.col.current != i {
-                self.col.current = i;
-                self.selected = None;
-                self.changed();
+            if self.air_scene().id != self.col.scenes[i].id {
+                self.show_scene(i);
                 self.info(tf!("Escena automática: {}", name));
             }
         }

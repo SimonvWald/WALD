@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{CreateCoreWebView2CompositionControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler};
+use webview2_com::{CoreWebView2EnvironmentOptions, CreateCoreWebView2CompositionControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler};
 use windows::core::{w, Interface, HRESULT, HSTRING, IUnknown, PCWSTR};
 use windows::Foundation::Numerics::Vector2;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem};
@@ -43,6 +43,7 @@ pub struct BrowserSource {
     pool: Option<Direct3D11CaptureFramePool>,
     tex: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, u32, u32)>,
     stop: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     failed: bool,
 }
@@ -54,14 +55,28 @@ impl BrowserSource {
         let stop = Arc::new(AtomicBool::new(false));
         let device = SendBox(gpu.device.clone());
         let st = stop.clone();
+        let muted = Arc::new(AtomicBool::new(false));
+        let mt = muted.clone();
         let thread = std::thread::Builder::new().name("navegador".into()).spawn(move || {
             let device = device;
-            if let Err(e) = run(device.0, &url, width.clamp(64, 3840) as i32, height.clamp(64, 2160) as i32, &st, &tx) {
+            if let Err(e) = run(device.0, &url, width.clamp(64, 3840) as i32, height.clamp(64, 2160) as i32, &st, &mt, &tx) {
                 log::warn!("navegador: {e:#}");
                 let _ = tx.send(Err(e));
             }
         })?;
-        Ok(Self { rx, pool: None, tex: None, stop, thread: Some(thread), failed: false })
+        Ok(Self { rx, pool: None, tex: None, stop, muted, thread: Some(thread), failed: false })
+    }
+}
+
+impl BrowserSource {
+    /// El hilo de la página duerme hasta que pasa algo: así atiende ya lo que se le pidió.
+    fn wake(&self) {
+        use std::os::windows::io::AsRawHandle;
+        let Some(t) = &self.thread else { return };
+        unsafe {
+            let id = windows::Win32::System::Threading::GetThreadId(HANDLE(t.as_raw_handle()));
+            let _ = PostThreadMessageW(id, WM_NULL, WPARAM(0), LPARAM(0));
+        }
     }
 }
 
@@ -94,6 +109,7 @@ fn run(
     w: i32,
     h: i32,
     stop: &AtomicBool,
+    muted: &AtomicBool,
     tx: &mpsc::Sender<Result<SendBox<Direct3D11CaptureFramePool>>>,
 ) -> Result<()> {
     unsafe {
@@ -117,11 +133,19 @@ fn run(
         let create: CreateEnv = std::mem::transmute(f);
         let data = HSTRING::from(crate::config::app_dir().join("navegador").as_os_str());
 
+        // Las páginas de alertas tienen que poder sonar solas: sin esto el motor espera un clic que
+        // nadie le puede hacer, y las alertas salen mudas.
+        let options = CoreWebView2EnvironmentOptions::default();
+        options.set_additional_browser_arguments("--autoplay-policy=no-user-gesture-required".into());
+        options.set_target_compatible_browser_version("100.0.1185.36".into());
+        let options: ICoreWebView2EnvironmentOptions = options.into();
+        let options_raw = options.as_raw();
+
         let (etx, erx) = mpsc::channel();
         CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
             Box::new(move |handler| {
                 let h: ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler = handler;
-                create(PCWSTR::null(), PCWSTR(data.as_ptr()), std::ptr::null_mut(), h.into_raw()).ok().map_err(webview2_com::Error::WindowsError)
+                create(PCWSTR::null(), PCWSTR(data.as_ptr()), options_raw, h.into_raw()).ok().map_err(webview2_com::Error::WindowsError)
             }),
             Box::new(move |err, env| {
                 err?;
@@ -159,6 +183,19 @@ fn run(
             let _ = s.SetAreDefaultContextMenusEnabled(false);
             let _ = s.SetIsStatusBarEnabled(false);
         }
+        // En la preparación del modo estudio la página no suena.
+        let sound = wv.cast::<ICoreWebView2_8>().ok();
+        let mut quiet = false;
+        let mut hush = || {
+            let want = muted.load(Ordering::Relaxed);
+            if want != quiet {
+                quiet = want;
+                if let Some(s) = &sound {
+                    let _ = s.SetIsMuted(want);
+                }
+            }
+        };
+        hush();
         wv.Navigate(&HSTRING::from(url))?;
         log::info!("navegador: abriendo {}", site_only(url));
 
@@ -177,6 +214,7 @@ fn run(
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            hush();
             // Duerme hasta que la página mande algo (antes se despertaba 125 veces por segundo).
             MsgWaitForMultipleObjectsEx(None, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
@@ -188,6 +226,11 @@ fn run(
 }
 
 impl VideoSource for BrowserSource {
+    fn on_air(&mut self, on: bool) {
+        self.muted.store(!on, Ordering::Relaxed);
+        self.wake();
+    }
+
     fn update(&mut self, gpu: &Gpu, _cursor: bool) -> Result<bool> {
         if self.pool.is_none() && !self.failed {
             match self.rx.try_recv() {
@@ -236,13 +279,9 @@ impl Drop for BrowserSource {
         if let Some(p) = self.pool.take() {
             let _ = p.Close();
         }
+        // Despierta al hilo para que termine ya.
+        self.wake();
         if let Some(t) = self.thread.take() {
-            // Despierta al hilo para que termine ya.
-            unsafe {
-                use std::os::windows::io::AsRawHandle;
-                let id = windows::Win32::System::Threading::GetThreadId(HANDLE(t.as_raw_handle()));
-                let _ = PostThreadMessageW(id, WM_NULL, WPARAM(0), LPARAM(0));
-            }
             let _ = t.join();
         }
     }

@@ -48,6 +48,9 @@ pub trait VideoSource {
     fn warning(&self) -> Option<&str> {
         None
     }
+    /// Si la ve la gente o está solo en la preparación del modo estudio, donde no tiene que sonar nada.
+    /// Empieza al aire.
+    fn on_air(&mut self, _on: bool) {}
     /// Si el alfa de la textura no significa nada (se dibuja opaca).
     fn opaque(&self) -> bool {
         true
@@ -61,7 +64,10 @@ pub trait VideoSource {
 pub fn open(gpu: &Gpu, source: &Source) -> Result<Box<dyn VideoSource>> {
     Ok(match source {
         Source::Monitor { index } => Box::new(MonitorSource::new(gpu, *index)?),
-        Source::Window { exe, title, cursor } => Box::new(WindowSource::new(gpu, exe, title, *cursor)?),
+        Source::Window { exe, title, cursor } => {
+            let list = SCAN.lock().unwrap().list.as_ref().map(|l| l.1.clone());
+            Box::new(WindowSource::new(gpu, exe, title, *cursor, &list.unwrap_or_else(|| Arc::new(list_windows())))?)
+        }
         Source::Camera { link, name, mode } => Box::new(CameraSource::new(gpu, link, name, *mode)?),
         Source::Image { path } if crate::media::is_animated_gif(path) => Box::new(crate::media::GifSource::new(path)),
         Source::Image { path } => Box::new(StaticSource::image(gpu, path)?),
@@ -418,6 +424,41 @@ pub fn list_windows() -> Vec<WindowInfo> {
     out
 }
 
+/// La última lista de ventanas y cuándo se empezó a armar.
+struct Scan {
+    list: Option<(std::time::Instant, Arc<Vec<WindowInfo>>)>,
+    running: bool,
+}
+
+static SCAN: Mutex<Scan> = Mutex::new(Scan { list: None, running: false });
+#[cfg(test)]
+static SLOW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Las ventanas abiertas, en una lista armada después de `asked`. Con la PC muy cargada, recorrerlas
+/// tarda segundos: lo hace otro hilo y, mientras tanto, devuelve None. El que dibuja nunca espera.
+fn windows_since(asked: std::time::Instant) -> Option<Arc<Vec<WindowInfo>>> {
+    let mut scan = SCAN.lock().unwrap();
+    if let Some((_, list)) = scan.list.as_ref().filter(|l| l.0 >= asked) {
+        return Some(list.clone());
+    }
+    if !scan.running {
+        let work = || {
+            let at = std::time::Instant::now();
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(SLOW_MS.load(Ordering::Relaxed)));
+            let list = Arc::new(list_windows());
+            *SCAN.lock().unwrap() = Scan { list: Some((at, list)), running: false };
+        };
+        scan.running = std::thread::Builder::new().name("ventanas".into()).spawn(work).is_ok();
+    }
+    None
+}
+
+/// Si ya se puede abrir la fuente sin frenar la imagen. A una ventana hay que buscarla primero.
+pub fn ready(source: &Source, asked: std::time::Instant) -> bool {
+    !matches!(source, Source::Window { .. }) || windows_since(asked).is_some()
+}
+
 /// La ventana a capturar de un programa: la que ya se venía capturando, la del mismo título o, si no
 /// está, la más grande.
 fn pick_window<'a>(list: &'a [WindowInfo], exe: &str, title: &str, last: isize) -> Option<&'a WindowInfo> {
@@ -443,6 +484,12 @@ fn fullscreen_output(hwnd: HWND) -> Option<u32> {
         }
         let mut r = RECT::default();
         GetWindowRect(hwnd, &mut r).ok()?;
+        // Lo caro es preguntarle a la placa: una ventana común ni llega a eso.
+        let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let d = if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() { m.rcMonitor } else { return None };
+        if r.left > d.left || r.top > d.top || r.right < d.right || r.bottom < d.bottom {
+            return None;
+        }
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         let (mut n, mut a) = (0u32, 0);
         while let Ok(adapter) = factory.EnumAdapters1(a) {
@@ -539,13 +586,15 @@ pub struct WindowSource {
     blocked: bool,
     #[cfg(test)]
     exclusive: Option<u32>,
+    /// Desde cuándo espera una lista nueva de ventanas.
+    asked: Option<std::time::Instant>,
 }
 
 /// Sin imágenes nuevas durante este tiempo, se mira si el juego está en otro lado.
 const QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl WindowSource {
-    fn new(gpu: &Gpu, exe: &str, title: &str, cursor: bool) -> Result<Self> {
+    fn new(gpu: &Gpu, exe: &str, title: &str, cursor: bool, list: &[WindowInfo]) -> Result<Self> {
         let now = std::time::Instant::now();
         let mut s = Self {
             last: 0,
@@ -558,6 +607,7 @@ impl WindowSource {
             blocked: false,
             #[cfg(test)]
             exclusive: None,
+            asked: None,
             exe: exe.into(),
             title: title.into(),
             cursor,
@@ -565,13 +615,12 @@ impl WindowSource {
             target: None,
             retry_at: std::time::Instant::now(),
         };
-        s.connect(gpu)?;
+        s.connect(gpu, list)?;
         Ok(s)
     }
 
-    fn connect(&mut self, gpu: &Gpu) -> Result<()> {
-        let list = list_windows();
-        let hwnd = pick_window(&list, &self.exe, &self.title, self.last).with_context(|| tf!("la ventana de {} no está abierta", self.exe))?.hwnd;
+    fn connect(&mut self, gpu: &Gpu, list: &[WindowInfo]) -> Result<()> {
+        let hwnd = pick_window(list, &self.exe, &self.title, self.last).with_context(|| tf!("la ventana de {} no está abierta", self.exe))?.hwnd;
         self.last = hwnd;
         self.known = list.iter().filter(|w| w.exe.eq_ignore_ascii_case(&self.exe)).map(|w| w.hwnd).collect();
         let hwnd = HWND(hwnd as *mut _);
@@ -608,14 +657,15 @@ impl WindowSource {
     fn unfreeze(&mut self, gpu: &Gpu, hwnd: HWND) -> bool {
         let now = std::time::Instant::now();
         if self.full.is_none() && now - self.looked > QUIET {
-            self.looked = now;
-            let list = list_windows();
-            if let Some(w) = game_window(&list, self.last, &self.known) {
-                log::info!("{} abrió otra ventana: se captura «{}»", self.exe, w.title);
-                self.last = w.hwnd;
-                self.close();
-                self.retry_at = now;
-                return false;
+            if let Some(list) = windows_since(*self.asked.get_or_insert(now)) {
+                (self.looked, self.asked) = (now, None);
+                if let Some(w) = game_window(&list, self.last, &self.known) {
+                    log::info!("{} abrió otra ventana: se captura «{}»", self.exe, w.title);
+                    self.last = w.hwnd;
+                    self.close();
+                    self.retry_at = now;
+                    return false;
+                }
             }
         }
         let output = fullscreen_output(hwnd);
@@ -734,8 +784,12 @@ impl VideoSource for WindowSource {
             if std::time::Instant::now() < self.retry_at {
                 return Ok(false);
             }
+            let Some(list) = windows_since(*self.asked.get_or_insert_with(std::time::Instant::now)) else {
+                return Ok(false);
+            };
+            self.asked = None;
             self.retry_at = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            if self.connect(gpu).is_err() {
+            if self.connect(gpu, &list).is_err() {
                 // El programa se cerró: no queda la última imagen congelada tapando lo demás.
                 return Ok(self.last_frame.elapsed() > QUIET * 2 && self.target.take().is_some());
             }
@@ -1359,6 +1413,29 @@ impl VideoSource for StaticSource {
 mod tests {
     use super::*;
 
+    /// Aunque recorrer las ventanas tarde, el hilo que dibuja no espera, y la lista que recibe es nueva.
+    #[test]
+    fn buscar_ventanas_no_frena_la_imagen() {
+        SLOW_MS.store(700, Ordering::Relaxed);
+        let asked = std::time::Instant::now();
+        let source = Source::Window { exe: "no-existe.exe".into(), title: String::new(), cursor: false };
+        let (mut worst, mut ticks) = (std::time::Duration::ZERO, 0);
+        while !ready(&source, asked) {
+            let t = std::time::Instant::now();
+            let _ = ready(&source, asked);
+            worst = worst.max(t.elapsed());
+            ticks += 1;
+            assert!(asked.elapsed() < std::time::Duration::from_secs(20), "la lista no llegó nunca");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        SLOW_MS.store(0, Ordering::Relaxed);
+        assert!(ticks > 20 && worst < std::time::Duration::from_millis(100), "esperó {worst:?} en {ticks} vueltas");
+        assert!(SCAN.lock().unwrap().list.as_ref().unwrap().0 >= asked);
+        // Otra búsqueda no se conforma con la lista vieja.
+        assert!(!ready(&source, std::time::Instant::now()));
+        assert!(ready(&Source::Color { rgba: [0; 4] }, std::time::Instant::now()));
+    }
+
     fn w(hwnd: isize, exe: &str, title: &str, class: &str, area: i64) -> WindowInfo {
         WindowInfo { hwnd, title: title.into(), exe: exe.into(), pid: 1, class: class.into(), area }
     }
@@ -1402,7 +1479,7 @@ mod tests {
         let index: u32 = std::env::var("WALD_PRUEBA_PANTALLA").unwrap().parse().unwrap();
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
         let gpu = Gpu::new(0).unwrap();
-        let mut s = WindowSource::new(&gpu, "python.exe", "Inicio", false).unwrap();
+        let mut s = WindowSource::new(&gpu, "python.exe", "Inicio", false, &list_windows()).unwrap();
         s.exclusive = Some(index);
         let t = std::time::Instant::now();
         let mut at = None;

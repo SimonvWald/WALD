@@ -69,8 +69,8 @@ impl Vivo {
             ui.label(RichText::new("/").size(15.0).color(t.weak));
             ui.label(RichText::new(&self.col.scene().name).size(15.0).color(t.weak));
             ui.add_space(18.0);
-            // Lo de la derecha ocupa ~330 px; el título y la categoría usan lo que queda.
-            let w = (ui.available_width() - 340.0).max(0.0);
+            // Lo de la derecha ocupa ~430 px; el título y la categoría usan lo que queda.
+            let w = (ui.available_width() - 440.0).max(0.0);
             if w > 260.0 {
                 let r = Rect::from_min_size(ui.cursor().min, Vec2::new(w, ui.available_height()));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)), |ui| {
@@ -119,6 +119,12 @@ impl Vivo {
                         self.panel.hide_h = h_on;
                     }
                 });
+                let studio = self.air.is_some();
+                let tip = tr("Modo estudio: a la izquierda preparás la próxima escena sin que nadie la vea y a la derecha ves lo que está al aire");
+                let b = egui::Button::new(RichText::new(tr("◫  Estudio")).size(13.0).color(if studio { t.text } else { t.weak })).fill(if studio { t.accent.gamma_multiply(0.35) } else { t.widget }).corner_radius(rr(10.0)).min_size(Vec2::new(0.0, 32.0));
+                if ui.add(b).on_hover_text(tip).clicked() {
+                    self.set_studio(!studio);
+                }
             });
         });
     }
@@ -153,16 +159,23 @@ impl Vivo {
         let (kh, kv) = (BASE_W as f32 / BASE_H as f32, VBASE_W as f32 / VBASE_H as f32);
         let k = if h_on { kh } else { 0.0 } + if v_on { kv } else { 0.0 };
         let gaps = if h_on && v_on { gap } else { 0.0 } + gap;
-        let h = top.height().min((top.width() - gaps - dest_w) / k).max(10.0);
+        let studio = self.air.is_some();
+        // En el modo estudio, a la derecha va lo mismo otra vez (lo que está al aire) y en el medio el botón.
+        let mid = if studio { 96.0 } else { 0.0 };
+        let free = top.width() - gaps - dest_w;
+        let h = top.height().min(if studio { (free - mid - gaps + gap) / (k * 2.0) } else { free / k }).max(10.0);
         let (wh, wv) = (if h_on { h * kh } else { 0.0 }, if v_on { h * kv } else { 0.0 });
-        let x0 = top.center().x - (wh + gaps + wv + dest_w) / 2.0;
+        // Ancho de un grupo de vistas, sin el espacio que lo separa de los destinos.
+        let group = wh + wv + gaps - gap;
+        let air_w = if studio { mid + group } else { 0.0 };
+        let x0 = top.center().x - (group + air_w + gap + dest_w) / 2.0;
         let y0 = top.top();
         let hrect = h_on.then(|| Rect::from_min_size(Pos2::new(x0, y0), Vec2::new(wh, h)));
         let vrect = v_on.then(|| Rect::from_min_size(Pos2::new(x0 + wh + if h_on { gap } else { 0.0 }, y0), Vec2::new(wv, h)));
         // Alto justo para los destinos que haya (con un tope: si no entran, se desplaza).
         let n = self.settings.dests.len().max(1) as f32;
         let card_h = (52.0 + n * 46.0).min(h).max(110.0_f32.min(h));
-        let card = Rect::from_min_size(Pos2::new(x0 + wh + gaps + wv, y0 + h - card_h), Vec2::new(dest_w, card_h));
+        let card = Rect::from_min_size(Pos2::new(x0 + group + air_w + gap, y0 + h - card_h), Vec2::new(dest_w, card_h));
         ui.painter().rect_filled(card, rr(12.0), t.panel);
         ui.painter().rect_stroke(card, rr(12.0), edge(), egui::StrokeKind::Inside);
         ui.scope_builder(egui::UiBuilder::new().max_rect(card.shrink2(Vec2::new(12.0, 10.0))).layout(Layout::top_down(Align::Min)), |ui| {
@@ -182,9 +195,14 @@ impl Vivo {
         let live = self.engine.is_live();
         if let Some(r) = hrect {
             let names: Vec<String> = self.settings.dests.iter().filter(|d| d.enabled && !d.vertical).map(|d| d.name.clone()).collect();
-            p.circle_filled(Pos2::new(r.left() + 4.0, r.top() - 13.0), 3.5, if live { t.live } else { t.accent });
-            p.text(Pos2::new(r.left() + 14.0, r.top() - 13.0), egui::Align2::LEFT_CENTER, tr("Horizontal"), FontId::proportional(15.0), t.text);
-            if !names.is_empty() {
+            p.circle_filled(Pos2::new(r.left() + 4.0, r.top() - 13.0), 3.5, if live && !studio { t.live } else { t.accent });
+            let title = if studio { tr("Preparación") } else { tr("Horizontal") };
+            p.text(Pos2::new(r.left() + 14.0, r.top() - 13.0), egui::Align2::LEFT_CENTER, title, FontId::proportional(15.0), t.text);
+            if studio {
+                if r.width() > 260.0 {
+                    p.text(Pos2::new(r.right(), r.top() - 13.0), egui::Align2::RIGHT_CENTER, tr("solo la ves vos"), FontId::proportional(12.0), t.weak);
+                }
+            } else if !names.is_empty() {
                 p.text(Pos2::new(r.right(), r.top() - 13.0), egui::Align2::RIGHT_CENTER, format!("{} · 16:9", names.join(", ")), FontId::proportional(12.0), t.weak);
             }
             ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| self.preview(ui));
@@ -194,8 +212,9 @@ impl Vivo {
             self.vertical_edit(ui, r);
             let p = ui.painter();
             p.rect_filled(r, rr(6.0), Color32::BLACK);
-            if self.engine.video.vpreview.lock().unwrap().is_some() {
-                p.image(TextureId::User(2), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            let (on, tex) = if studio { (self.engine.video.prep_views.lock().unwrap()[1].is_some(), 4) } else { (self.engine.video.vpreview.lock().unwrap().is_some(), 2) };
+            if on {
+                p.image(TextureId::User(tex), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             }
             p.rect_stroke(r, rr(6.0), Stroke::new(1.0f32, rgb(config::platform_color("TikTok")).gamma_multiply(0.6)), egui::StrokeKind::Outside);
             let vs = r.width() / VBASE_W as f32;
@@ -210,6 +229,11 @@ impl Vivo {
                 p.text(r.center_bottom() - Vec2::new(0.0, 12.0), egui::Align2::CENTER_BOTTOM, tr("Solo vista: prendé TikTok\npara transmitirla"), FontId::proportional(11.5), Color32::from_white_alpha(170));
             }
         }
+        if studio {
+            let x = x0 + group;
+            self.take_button(ui, Rect::from_min_size(Pos2::new(x, y0), Vec2::new(mid, h)));
+            self.air_views(ui, hrect.map(|r| r.translate(Vec2::new(group + mid, 0.0))), vrect.map(|r| r.translate(Vec2::new(group + mid, 0.0))));
+        }
         // Avisos (clip guardado, micrófono silenciado…) arriba de la vista.
         if let Some((m, _, at)) = &self.message {
             // Los avisos largos quedan más tiempo y en varios renglones.
@@ -222,6 +246,54 @@ impl Vivo {
                 p.rect_stroke(r, rr(12.0), Stroke::new(1.0f32, t.accent.gamma_multiply(0.6)), egui::StrokeKind::Inside);
                 p.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
             }
+        }
+    }
+
+    /// El botón del medio en el modo estudio.
+    fn take_button(&mut self, ui: &mut Ui, r: Rect) {
+        let t = self.theme;
+        let key = self.settings.hotkeys.iter().find(|h| h.0 == "pasar_al_aire").map(|h| h.1.clone()).unwrap_or_default();
+        let tip = format!("{}{}", tr("La gente pasa a ver lo que preparaste a la izquierda"), if key.is_empty() { String::new() } else { tf!(". Atajo: {}", key) });
+        let at = Rect::from_center_size(r.center(), Vec2::new(r.width() - 16.0, 64.0_f32.min(r.height())));
+        let b = egui::Button::new(RichText::new(tr("Pasar\nal aire  ▶")).size(14.0).strong().color(Color32::from_rgb(14, 16, 30))).fill(t.accent).corner_radius(rr(12.0)).min_size(at.size());
+        let resp = ui.put(at, b).on_hover_text(tip);
+        if resp.clicked() {
+            self.take();
+        }
+        resp.context_menu(|ui| {
+            if ui.button(if key.is_empty() { tr("⌨  Poner un atajo").to_string() } else { tf!("⌨  Cambiar el atajo ({})", key) }).clicked() {
+                self.choose_hotkey("pasar_al_aire");
+                ui.close_menu();
+            }
+        });
+    }
+
+    /// Lo que está viendo la gente, en el modo estudio: solo para mirar.
+    fn air_views(&mut self, ui: &mut Ui, h: Option<Rect>, v: Option<Rect>) {
+        let t = self.theme;
+        let p = ui.painter();
+        let name = self.air_scene().name.clone();
+        let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        for (r, tex) in [(h, 1), (v, 2)] {
+            let Some(r) = r else { continue };
+            p.rect_filled(r, rr(0.0), Color32::BLACK);
+            if tex == 1 || self.engine.video.vpreview.lock().unwrap().is_some() {
+                p.image(TextureId::User(tex), r, full, Color32::WHITE);
+            }
+            p.rect_stroke(r, rr(2.0), Stroke::new(2.0f32, t.live.gamma_multiply(0.85)), egui::StrokeKind::Outside);
+        }
+        let Some(r) = h.or(v) else { return };
+        let right = v.or(h).map_or(r.right(), |r| r.right());
+        p.circle_filled(Pos2::new(r.left() + 4.0, r.top() - 13.0), 3.5, t.live);
+        let g = p.layout_no_wrap(tr("Al aire").to_string(), FontId::proportional(15.0), t.text);
+        let end = r.left() + 14.0 + g.size().x;
+        p.galley(Pos2::new(r.left() + 14.0, r.top() - 13.0 - g.size().y / 2.0), g, t.text);
+        let room = right - end - 10.0;
+        if room > 50.0 {
+            let mut job = egui::text::LayoutJob::simple_singleline(name, FontId::proportional(12.0), t.weak);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let g = p.layout_job(job);
+            p.galley(Pos2::new(right - g.size().x, r.top() - 13.0 - g.size().y / 2.0), g, t.weak);
         }
     }
 

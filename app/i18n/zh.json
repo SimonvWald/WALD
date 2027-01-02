@@ -1000,5 +1000,16 @@
 "Las opciones aparecen cuando la cámara está andando.": "摄像头运行后会显示选项。",
 "Llegan {} por segundo.": "每秒收到 {} 帧。",
 "Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.": "光线不足时，许多摄像头会减少帧数：请增加光线。",
-"Es lo máximo que da esta cámara en ese tamaño: {}.": "这是该摄像头在此尺寸下的最高值：{}。"
+"Es lo máximo que da esta cámara en ese tamaño: {}.": "这是该摄像头在此尺寸下的最高值：{}。",
+"Modo estudio: lo que cambies a la izquierda no lo ve nadie hasta que toques «Pasar al aire»": "工作室模式：在您点击“播出”之前，左侧的更改没有人能看到",
+"La está viendo la gente": "观众正在观看此场景",
+"Pasar al aire": "播出",
+"Pasar al aire (modo estudio)": "播出（工作室模式）",
+"Modo estudio: a la izquierda preparás la próxima escena sin que nadie la vea y a la derecha ves lo que está al aire": "工作室模式：左侧准备下一个场景，没有人能看到；右侧显示正在播出的画面",
+"◫  Estudio": "◫  工作室",
+"Preparación": "准备",
+"solo la ves vos": "仅您可见",
+"La gente pasa a ver lo que preparaste a la izquierda": "观众将看到您在左侧准备的内容",
+"Pasar\nal aire  ▶": "播出  ▶",
+"Al aire": "正在播出"
 }

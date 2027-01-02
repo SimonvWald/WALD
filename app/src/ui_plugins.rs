@@ -21,7 +21,7 @@ pub(super) struct State {
 impl Vivo {
     fn plugin_view(&self) -> View {
         View {
-            scene: self.col.scene().name.clone(),
+            scene: self.air_scene().name.clone(),
             scenes: self.col.scenes.iter().map(|s| s.name.clone()).collect(),
             live: self.engine.is_live(),
             live_secs: if self.engine.is_live() { self.stats.elapsed.as_secs() } else { 0 },
@@ -55,7 +55,7 @@ impl Vivo {
         }
         self.plugins.loaded = true;
         self.plugins.last_live = view.live;
-        self.plugins.last_scene = Some(self.col.scene().id);
+        self.plugins.last_scene = Some(self.air_scene().id);
         self.plugins.last_chat = self.glass.chat.as_ref().map_or(0, |c| c.shared.count.load(std::sync::atomic::Ordering::Relaxed));
         self.apply_plugin_actions();
     }
@@ -98,7 +98,7 @@ impl Vivo {
             calls.push((if view.live { "al_en_vivo" } else { "al_terminar" }, vec![]));
             self.plugins.last_live = view.live;
         }
-        let scene_id = self.col.scene().id;
+        let scene_id = self.air_scene().id;
         if self.plugins.last_scene != Some(scene_id) {
             calls.push(("al_escena", vec![view.scene.clone()]));
             self.plugins.last_scene = Some(scene_id);
@@ -138,10 +138,8 @@ impl Vivo {
                 Action::Scene(s) => {
                     let want = s.trim().to_lowercase();
                     if let Some(i) = self.col.scenes.iter().position(|sc| sc.name.trim().to_lowercase() == want) {
-                        if i != self.col.current {
-                            self.col.current = i;
-                            self.selected = None;
-                            self.changed();
+                        if self.col.scenes[i].id != self.air_scene().id {
+                            self.show_scene(i);
                         }
                     } else {
                         self.fail(tf!("{}: no hay una escena «{}»", name, s));
@@ -150,9 +148,20 @@ impl Vivo {
                 Action::Show(s, on) => {
                     let want = s.trim().to_lowercase();
                     let mut found = false;
-                    for it in self.col.scene_mut().items.iter_mut().filter(|it| it.name.trim().to_lowercase() == want) {
-                        found = true;
-                        it.visible = on;
+                    let mut set = |s: &mut crate::scene::Scene| {
+                        for it in s.items.iter_mut().filter(|it| it.name.trim().to_lowercase() == want) {
+                            found = true;
+                            it.visible = on;
+                        }
+                    };
+                    // En el modo estudio, lo que muestra u oculta un plugin es para la gente.
+                    let id = self.air_scene().id;
+                    if let Some(s) = self.col.scenes.iter_mut().find(|s| s.id == id) {
+                        set(s);
+                    }
+                    if let Some(s) = &mut self.air {
+                        set(s);
+                        self.engine.video.set_scene(s);
                     }
                     if found {
                         self.changed();

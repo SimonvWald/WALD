@@ -45,6 +45,8 @@ pub struct HostInfo {
     pub preview: Option<(ID3D11ShaderResourceView, u32, u32)>,
     /// Vista previa vertical, como `TextureId::User(2)`.
     pub vpreview: Option<ID3D11ShaderResourceView>,
+    /// La preparación del modo estudio, horizontal y vertical, como `TextureId::User(3)` y `User(4)`.
+    pub prep: [Option<ID3D11ShaderResourceView>; 2],
     pub close: bool,
     /// Cada cuántos ms se redibuja sin que haya movimiento del usuario.
     pub frame_ms: u64,
@@ -291,7 +293,7 @@ impl Painter {
         Ok(slot.as_ref().unwrap().0.clone())
     }
 
-    fn paint(&mut self, prims: &[egui::ClippedPrimitive], ppp: f32, preview: Option<&ID3D11ShaderResourceView>, vpreview: Option<&ID3D11ShaderResourceView>, clear: [f32; 4]) -> Result<()> {
+    fn paint(&mut self, prims: &[egui::ClippedPrimitive], ppp: f32, views: &[Option<ID3D11ShaderResourceView>; 4], clear: [f32; 4]) -> Result<()> {
         let lock = gfx::GpuLock::new(&self.device);
         unsafe {
             if self.rtv.is_none() {
@@ -347,8 +349,7 @@ impl Painter {
                 let mut last_opaque = -1.0f32;
                 for (clip, m) in &meshes {
                     let srv = match m.texture_id {
-                        TextureId::User(1) => preview.cloned(),
-                        TextureId::User(2) => vpreview.cloned(),
+                        TextureId::User(n) => views.get((n as usize).wrapping_sub(1)).cloned().flatten(),
                         id => self.textures.get(&id).map(|t| t.1.clone()),
                     };
                     let opaque = if matches!(m.texture_id, TextureId::User(_)) { 1.0 } else { 0.0 };
@@ -622,11 +623,10 @@ impl<A: App> Host<A> {
             return;
         }
         self.painted = self.app.canvas_version();
-        let preview = self.info.preview.as_ref().map(|p| p.0.clone());
-        let vpreview = self.info.vpreview.clone();
+        let views = self.info.views();
         let clear = if self.info.glass { self.info.clear } else { [self.info.clear[0], self.info.clear[1], self.info.clear[2], 1.0] };
         let prims = std::mem::take(&mut self.cached);
-        if let Err(e) = self.painter.paint(&prims, self.cached_ppp, preview.as_ref(), vpreview.as_ref(), clear) {
+        if let Err(e) = self.painter.paint(&prims, self.cached_ppp, &views, clear) {
             log::warn!("no se pudo dibujar la interfaz: {e}");
             self.painter.rtv = None;
         }
@@ -695,10 +695,9 @@ impl<A: App> Host<A> {
         self.animating = out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero());
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         self.painted = self.app.canvas_version();
-        let preview = self.info.preview.as_ref().map(|p| p.0.clone());
+        let views = self.info.views();
         let clear = if self.info.glass { self.info.clear } else { [self.info.clear[0], self.info.clear[1], self.info.clear[2], 1.0] };
-        let vpreview = self.info.vpreview.clone();
-        if let Err(e) = self.painter.paint(&prims, out.pixels_per_point, preview.as_ref(), vpreview.as_ref(), clear) {
+        if let Err(e) = self.painter.paint(&prims, out.pixels_per_point, &views, clear) {
             log::warn!("no se pudo dibujar la interfaz: {e}");
             self.painter.rtv = None;
         }
@@ -1014,7 +1013,7 @@ pub fn run<A: App>(title: &str, device: &ID3D11Device, clear: [f32; 4], make: im
             app,
             ctx,
             painter,
-            info: HostInfo { hwnd, preview: None, vpreview: None, close: false, frame_ms: 33, clear, glass, hidden: false, hotkeys: Vec::new(), capture: false, captured: None },
+            info: HostInfo { hwnd, preview: None, vpreview: None, prep: [None, None], close: false, frame_ms: 33, clear, glass, hidden: false, hotkeys: Vec::new(), capture: false, captured: None },
             events: Vec::new(),
             pointer: None,
             ppp,
@@ -1184,6 +1183,14 @@ pub fn mods_text(m: Modifiers) -> String {
 /// Ctrl, Alt, Shift, Windows y los bloqueos: solos no son un atajo.
 fn is_modifier(vk: VIRTUAL_KEY) -> bool {
     matches!(vk, VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU | VK_LMENU | VK_RMENU | VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK)
+}
+
+impl HostInfo {
+    /// Las imágenes de los lienzos, en el orden de `TextureId::User(1)` en adelante.
+    fn views(&self) -> [Option<ID3D11ShaderResourceView>; 4] {
+        let [h, v] = self.prep.clone();
+        [self.preview.as_ref().map(|p| p.0.clone()), self.vpreview.clone(), h, v]
+    }
 }
 
 /// Le pasa a la interfaz la textura de la vista previa.

@@ -1000,5 +1000,16 @@
 "Las opciones aparecen cuando la cámara está andando.": "Варианты появятся, когда камера заработает.",
 "Llegan {} por segundo.": "Приходит {} в секунду.",
 "Con poca luz muchas cámaras mandan menos cuadros: probá con más luz.": "При слабом свете многие камеры дают меньше кадров: добавьте света.",
-"Es lo máximo que da esta cámara en ese tamaño: {}.": "Это максимум этой камеры при таком размере: {}."
+"Es lo máximo que da esta cámara en ese tamaño: {}.": "Это максимум этой камеры при таком размере: {}.",
+"Modo estudio: lo que cambies a la izquierda no lo ve nadie hasta que toques «Pasar al aire»": "Режим студии: изменения слева никто не видит, пока вы не нажмёте «В эфир»",
+"La está viendo la gente": "Её сейчас видят зрители",
+"Pasar al aire": "В эфир",
+"Pasar al aire (modo estudio)": "В эфир (режим студии)",
+"Modo estudio: a la izquierda preparás la próxima escena sin que nadie la vea y a la derecha ves lo que está al aire": "Режим студии: слева вы готовите следующую сцену, и её никто не видит, а справа — то, что сейчас в эфире",
+"◫  Estudio": "◫  Студия",
+"Preparación": "Подготовка",
+"solo la ves vos": "видите только вы",
+"La gente pasa a ver lo que preparaste a la izquierda": "Зрители увидят то, что вы подготовили слева",
+"Pasar\nal aire  ▶": "В эфир  ▶",
+"Al aire": "В эфире"
 }
