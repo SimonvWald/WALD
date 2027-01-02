@@ -67,11 +67,14 @@ impl Vivo {
         ui.horizontal_centered(|ui| {
             ui.label(RichText::new("WALD").size(17.0).strong().color(t.text));
             ui.label(RichText::new("/").size(15.0).color(t.weak));
-            ui.label(RichText::new(&self.col.scene().name).size(15.0).color(t.weak));
+            ui.label(RichText::new(short(&self.col.scene().name, 22)).size(15.0).color(t.weak));
             ui.add_space(18.0);
-            // Lo de la derecha ocupa ~430 px; el título y la categoría usan lo que queda.
-            let w = (ui.available_width() - 440.0).max(0.0);
-            if w > 260.0 {
+            // Lo de la derecha ocupa ~430 px; el título y la categoría usan lo que queda. Si no les alcanza,
+            // los botones de la derecha van sin nombre (queda en la ayuda de cada uno).
+            let roomy = ui.available_width() > 440.0 + 430.0;
+            let w = (ui.available_width() - if roomy { 440.0 } else { 260.0 }).max(0.0);
+            let name = |s: &'static str| if roomy { s } else { s.split(' ').next().unwrap_or(s) };
+            if w > 370.0 {
                 let r = Rect::from_min_size(ui.cursor().min, Vec2::new(w, ui.available_height()));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -106,13 +109,13 @@ impl Vivo {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let v_on = self.v_visible();
                     let h_on = !self.panel.hide_h;
-                    if seg(ui, &t, tr("▯  Vertical"), v_on).on_hover_text(tr("Mostrar u ocultar la vista vertical (TikTok)")).clicked() {
+                    if seg(ui, &t, name(tr("▯  Vertical")), v_on).on_hover_text(tr("Mostrar u ocultar la vista vertical (TikTok)")).clicked() {
                         if v_on && !h_on {
                             self.panel.hide_h = false;
                         }
                         self.panel.v_mode = if v_on { 2 } else { 1 };
                     }
-                    if seg(ui, &t, tr("🖵  Horizontal"), h_on).on_hover_text(tr("Mostrar u ocultar la vista horizontal")).clicked() {
+                    if seg(ui, &t, name(tr("🖵  Horizontal")), h_on).on_hover_text(tr("Mostrar u ocultar la vista horizontal")).clicked() {
                         if h_on && !v_on {
                             self.panel.v_mode = 1;
                         }
@@ -121,7 +124,7 @@ impl Vivo {
                 });
                 let studio = self.air.is_some();
                 let tip = tr("Modo estudio: a la izquierda preparás la próxima escena sin que nadie la vea y a la derecha ves lo que está al aire");
-                let b = egui::Button::new(RichText::new(tr("◫  Estudio")).size(13.0).color(if studio { t.text } else { t.weak })).fill(if studio { t.accent.gamma_multiply(0.35) } else { t.widget }).corner_radius(rr(10.0)).min_size(Vec2::new(0.0, 32.0));
+                let b = egui::Button::new(RichText::new(name(tr("◫  Estudio"))).size(13.0).color(if studio { t.text } else { t.weak })).fill(if studio { t.accent.gamma_multiply(0.35) } else { t.widget }).corner_radius(rr(10.0)).min_size(Vec2::new(0.0, 32.0));
                 if ui.add(b).on_hover_text(tip).clicked() {
                     self.set_studio(!studio);
                 }
@@ -216,7 +219,9 @@ impl Vivo {
             if on {
                 p.image(TextureId::User(tex), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             }
-            p.rect_stroke(r, rr(6.0), Stroke::new(1.0f32, rgb(config::platform_color("TikTok")).gamma_multiply(0.6)), egui::StrokeKind::Outside);
+            // En la preparación, nada en rojo: eso es lo que está al aire.
+            let edge = if studio { t.accent } else { rgb(config::platform_color("TikTok")) };
+            p.rect_stroke(r, rr(6.0), Stroke::new(1.0f32, edge.gamma_multiply(0.6)), egui::StrokeKind::Outside);
             let vs = r.width() / VBASE_W as f32;
             for it in self.col.scene().items.iter().filter(|i| self.col.scene().shown(i) && matches!(i.source, Source::Alerts { .. })) {
                 let [x, y, w, hh] = it.rect_in(true);
@@ -547,7 +552,11 @@ impl Vivo {
             });
             ui.add_space(2.0);
             let enc = self.stats.encoder.to_ascii_lowercase();
-            let gpu = if enc.contains("amd") {
+            let soft = self.engine.is_soft();
+            let cpu = format!(" ({})", tr("procesador"));
+            let gpu = if soft {
+                cpu.as_str()
+            } else if enc.contains("amd") {
                 " (AMD)"
             } else if enc.contains("nv") {
                 " (NVIDIA)"
@@ -557,7 +566,13 @@ impl Vivo {
                 ""
             };
             let info = tf!("H.264{} · {} kbps · {} fps · AAC", gpu, self.settings.kbps, self.settings.fps);
-            ui.vertical_centered(|ui| ui.label(RichText::new(info).size(12.0).color(t.weak)));
+            ui.vertical_centered(|ui| {
+                let color = if soft { Color32::from_rgb(240, 180, 60) } else { t.weak };
+                let r = ui.label(RichText::new(info).size(12.0).color(color));
+                if soft {
+                    r.on_hover_text(tr(SOFT_NOTE));
+                }
+            });
             ui.vertical_centered(|ui| {
                 if ui.add(egui::Button::new(RichText::new(tr("⚙  Ajustes")).size(14.0)).frame(false)).clicked() {
                     self.open_settings(0);
